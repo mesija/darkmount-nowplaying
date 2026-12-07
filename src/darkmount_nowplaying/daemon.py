@@ -1,6 +1,13 @@
-"""Follow MPRIS players on the session bus and mirror the current track to the dock."""
+"""Follow MPRIS players on the session bus and mirror the current track to the dock.
+
+The keyboard keeps playback info and artwork across power cycles, so it most likely writes them to
+flash. To limit wear, track/state changes and seeks are sent at once, but the progress position is only
+refreshed every `position_interval` seconds, and identical artwork is never uploaded twice in a row.
+"""
+import hashlib
 import logging
 import threading
+import time
 
 from gi.repository import Gio, GLib
 
@@ -14,17 +21,21 @@ MPRIS_PATH = "/org/mpris/MediaPlayer2"
 PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 STATES = {"Stopped": protocol.STOPPED, "Playing": protocol.PLAYING, "Paused": protocol.PAUSED}
 TICK_SECONDS = 1
+DEFAULT_POSITION_INTERVAL = 10
+SEEK_TOLERANCE = 3  # seconds of drift treated as a seek
 
 
 class NowPlaying:
-    def __init__(self, keyboard=None, show_artwork=True):
+    def __init__(self, keyboard=None, show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL):
         self.kb = keyboard or protocol.Keyboard()
         self.show_artwork = show_artwork
+        self.position_interval = position_interval
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-        self.last_payload = None
+        self.last_sent = None  # (payload, monotonic time) of the last successful SetPlaybackInfo
         self.last_active = None  # bus name of the player that played most recently
         self.pending = None
         self.art_url = None
+        self.art_digest = None  # hash of the pixels last uploaded
         sub = self.bus.signal_subscribe
         sub(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", MPRIS_PATH, PLAYER_IFACE,
             Gio.DBusSignalFlags.NONE, self._on_signal)
@@ -95,7 +106,12 @@ class NowPlaying:
                 pixels = artwork.render(raw)
                 if self.art_url != url:  # the track changed meanwhile
                     return
+                digest = hashlib.sha1(pixels).digest()
+                if digest == self.art_digest:  # same picture (e.g. same album): skip the flash write
+                    log.debug("artwork unchanged: %s", url)
+                    return
                 self.kb.set_image(protocol.SLOT_ARTWORK, pixels, artwork.ART_SIZE, artwork.ART_SIZE)
+                self.art_digest = digest
                 log.info("artwork uploaded: %s", url or "(note icon)")
             except Exception as e:
                 log.warning("artwork upload failed: %s", e)
@@ -121,21 +137,42 @@ class NowPlaying:
                     (md.get("mpris:length") or 0) / 1e6,
                     to_dock_bytes(artist), to_dock_bytes(md.get("xesam:album")), to_dock_bytes(md.get("xesam:title")))
                 self._update_art(md.get("mpris:artUrl") or "")
-            if payload != self.last_payload:
+            now = time.monotonic()
+            if self._should_send(payload, now):
                 self.kb.session(lambda call: call(protocol.MEDIA_DOCK, protocol.DOCK_SET_PLAYBACK_INFO, payload))
-                if payload[5:] != (self.last_payload or b"")[5:] or payload[0] != (self.last_payload or b"\xff")[0]:
+                prev = self.last_sent[0] if self.last_sent else b"\xff"
+                if payload[0] != prev[0] or payload[3:] != prev[3:]:
                     info = protocol.parse_playback_info(payload)
                     log.info("state=%d %s | %s | %s", info["state"],
                              *(info[k].decode("cp1252", "replace") for k in ("artist", "album", "title")))
-                self.last_payload = payload
+                self.last_sent = (payload, now)
         except Exception as e:  # keep the daemon alive (keyboard unplugged, player vanished, ...)
             log.warning("update failed: %s", e)
-            self.last_payload = None
+            self.last_sent = None
         return False
 
+    def _should_send(self, payload, now):
+        """Send at once on track/state/duration changes and seeks; otherwise refresh the position
+        only every position_interval seconds while playing."""
+        if self.last_sent is None:
+            return True
+        prev, sent_at = self.last_sent
+        if payload == prev:
+            return False
+        if payload[0] != prev[0] or payload[3:] != prev[3:]:  # state, duration or strings changed
+            return True
+        pos = protocol.parse_playback_info(payload)["position"]
+        prev_pos = protocol.parse_playback_info(prev)["position"]
+        elapsed = now - sent_at
+        expected = prev_pos + (elapsed if prev[0] == protocol.PLAYING else 0)
+        if abs(pos - expected) > SEEK_TOLERANCE:  # seek (players without Position keep reporting 0)
+            return True
+        return (payload[0] == protocol.PLAYING and self.position_interval > 0
+                and elapsed >= self.position_interval)
 
-def run(show_artwork=True):
-    NowPlaying(show_artwork=show_artwork)
+
+def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL):
+    NowPlaying(show_artwork=show_artwork, position_interval=position_interval)
     log.info("watching MPRIS players")
     try:
         GLib.MainLoop().run()

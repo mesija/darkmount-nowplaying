@@ -14,7 +14,8 @@ over hidraw.
 
 ## What it does
 
-- Title (large, scrolling), artist and a progress bar on the dock's media screen, updated every second.
+- Title (large, scrolling), artist and a progress bar on the dock's media screen. Track, play/pause and
+  seeks are sent at once; the progress position is refreshed every 10 s (see *Flash wear* below).
 - Album art as a 70×70 square above the title; a note icon when the track has none.
 - Picks the playing player; falls back to the last active one when everything is paused.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
@@ -56,7 +57,7 @@ Without installing: `PYTHONPATH=src python3 -m darkmount_nowplaying run`.
 ## Commands
 
 ```sh
-darkmount-nowplaying run [--no-artwork]   # the daemon (default)
+darkmount-nowplaying run [--no-artwork] [--position-interval 10]   # the daemon (default)
 darkmount-nowplaying probe                # read-only dump of what the dock reports
 darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image cover.jpg
 darkmount-nowplaying clear                # empty, stopped track
@@ -64,6 +65,19 @@ darkmount-nowplaying clear                # empty, stopped track
 
 `show` can put any text on the dock, e.g. from a script. If the daemon is running it will overwrite it on
 the next update.
+
+## Flash wear
+
+The keyboard keeps playback info and artwork across power cycles, and `SetPlaybackInfo` takes noticeably
+longer than a read (≈5 ms, up to ≈45 ms), so it most likely writes to flash. The dock does not advance the
+progress bar by itself, so the position has to be re-sent. To keep writes low the daemon:
+
+- sends track changes, play/pause and seeks immediately;
+- refreshes the position only every `--position-interval` seconds (default 10; `0` disables it);
+- never uploads the same artwork twice in a row.
+
+The numpad display keys also store their images in flash (they survive re-plugging), which is why this
+project does not animate them.
 
 ## Troubleshooting
 

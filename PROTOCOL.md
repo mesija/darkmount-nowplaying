@@ -89,6 +89,10 @@ non-Latin text has to be transliterated.
 
 Multi-frame payloads (e.g. 134 bytes) are accepted.
 
+The dock does **not** advance the progress bar on its own while `state = playing`; the host has to send
+new positions. The payload survives unplugging the keyboard, and `SetPlaybackInfo` takes ≈5 ms (max ≈45 ms)
+versus ≈0.75 ms for reads, so it is most likely written to flash: avoid sending it more often than needed.
+
 ### SetImage (7)
 
 Request data: `slot u8`, `offset u32 LE`, then bytes. Slot `0` = screensaver (320×240), slot `1` = artwork.
@@ -106,7 +110,20 @@ format     u8       1 = RGB565 (2 = PNG, 3 = JPEG, 4 = WebP exist in the enum; o
 Pixels are RGB565 little-endian, row-major.
 
 The **artwork slot is drawn as a 70×70 square** above the title on the media screen (where the note icon is
-by default). A 70×70 upload takes about 0.4 s. Uploading a 320×240 image there produces garbage.
+by default). A 70×70 upload takes about 0.4 s and survives power cycles. Uploading a 320×240 image there produces garbage.
+
+## Numpad display keys (feature 32)
+
+| Command | ID |
+|---|---|
+| GetState | 1 — `state u8` (1 = connected), `position u8` |
+| SetImage / GetImage | 2 / 3 |
+
+`SetImage` request data: `key id u16 LE`, `offset u32 LE`, bytes — same header/chunk scheme as the dock
+(header at offset 0, data at `9 + index`, 49-byte chunks). Key IDs 109–116: top row left to right, then the
+bottom row. IO Center sends a 120×120 **JPEG** (format 3), rotated 90° clockwise before encoding.
+A ~3.7 KB image takes ≈0.6 s and is stored in flash (it survives re-plugging), so these keys are
+not suitable for frequently changing content.
 
 ## Tools
 

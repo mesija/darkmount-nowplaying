@@ -9,7 +9,7 @@ from .text import to_dock_bytes
 
 def cmd_run(args):
     from .daemon import run
-    run(show_artwork=not args.no_artwork)
+    run(show_artwork=not args.no_artwork, position_interval=args.position_interval)
 
 
 def cmd_probe(args):
@@ -46,6 +46,9 @@ def main(argv=None):
 
     r = sub.add_parser("run", help="follow MPRIS players (default)")
     r.add_argument("--no-artwork", action="store_true", help="do not upload album art")
+    r.add_argument("--position-interval", type=int, default=10, metavar="SECONDS",
+                   help="refresh the progress position every N seconds while playing; 0 = only on "
+                        "track/state changes and seeks (default: 10; the keyboard stores this in flash)")
     r.set_defaults(func=cmd_run)
 
     sub.add_parser("probe", help="read-only dump of the dock state").set_defaults(func=cmd_probe)
@@ -67,7 +70,7 @@ def main(argv=None):
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     if not getattr(args, "func", None):
         args = p.parse_args(["run"] + (argv or sys.argv[1:]))
-        args.no_artwork = False
+        args.no_artwork, args.position_interval = False, 10
     try:
         args.func(args)
     except protocol.QLinkError as e:
