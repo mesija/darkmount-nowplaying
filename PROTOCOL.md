@@ -1,0 +1,115 @@
+# be quiet! Dark Mount — media dock protocol notes
+
+What is documented here was worked out for interoperability on Linux: from the public
+IO Center web app (`https://iocenter.bequiet.com/`, plain JavaScript), from the Windows IO Center 1.4.1
+(only to learn the layout of one command the web app does not use) and by testing on a real keyboard
+(firmware reporting QLink version `01 00 00 01`). No vendor code is included in this repository.
+
+The general frame format was first documented by
+[darkmount-linux-oss](https://github.com/RJCogburn/darkmount-linux-oss); the media dock parts
+(`SetPlaybackInfo`, `SetImage` artwork slot) are new here.
+
+## Transport
+
+| | |
+|---|---|
+| USB ID | `373f:0001` (be quiet! Dark Mount) |
+| Interface | #2, HID usage page `0xFF00`, 64-byte input/output reports, no report IDs |
+| Linux node | `/dev/hidrawN` (write `0x00` + 64 bytes; reads return 64 bytes) |
+
+## Frames
+
+All requests and responses are 64-byte frames, CRC-16/Modbus over bytes 0–61, stored little-endian in bytes 62–63.
+
+First frame:
+
+| Byte | Meaning |
+|---|---|
+| 0 | payload length = data length + 6 |
+| 1 | sequence: `0` for single-frame messages; for multi-frame messages `index \| 0x80` while more frames follow |
+| 2 | session ID (0 before a session is opened) |
+| 3 | status (`0` in requests; result code in responses) |
+| 4 | request ID (1–255, echoed in the response) |
+| 5 | feature ID |
+| 6 | command ID |
+| 7–61 | data (up to 55 bytes) |
+| 62–63 | CRC |
+
+Continuation frame (index ≥ 1): byte 0 = data length + 2, byte 1 = sequence, byte 2 = session,
+bytes 3–61 = data (up to 59 bytes).
+
+Status codes: 0 SUCCESS, 1 INVALID_SESSION_ID, 2 INVALID_FEATURE_ID, 3 INVALID_COMMAND_ID,
+4 INVALID_REQUEST_ID, 5 INVALID_PARAMETER, 6 TIMEOUT, 7 BUSY, 8 NOT_AUTHORIZED, 9 NOT_ACTIVE,
+10 INVALID_STATE, 11 INVALID_SIZE, 12 INSUFFICIENT_RESOURCES, 13 NOT_SUPPORTED.
+
+The keyboard also sends unsolicited notification frames (e.g. session state changes); skip frames whose
+request ID / feature / command do not match the pending request.
+
+## Sessions (feature 1, ROOT)
+
+| Command | ID | Request data | Response data |
+|---|---|---|---|
+| OpenSession | 1 | nonce u32 LE, client type u8 (1 = desktop app, 2 = web) | connection id u32, session id u8, state u8, timeout u8 (s) |
+| CloseSession | 2 | session id u8 | |
+| KeepAlive | 3 | | |
+| GetSupportedFeatures | 4 | | count u8, then (feature u8, version u8) pairs |
+| GetQLinkVersion | 5 | | 4 bytes |
+
+Opening a short session for each operation and closing it afterwards works well and does not need
+keep-alives.
+
+## Media dock (feature 33)
+
+| Command | ID |
+|---|---|
+| GetState | 1 — `state u8` (1 = connected), `position u8` (1 left, 2 right) |
+| GetConfig / SetConfig | 2 / 3 — accent colour RGB, clock mode (0 = 12 h, 1 = 24 h), screensaver mode (0 off, 1 clock, 2 image), screensaver timeout u16, screen-off timeout u16 |
+| GetDateTime / SetDateTime | 4 / 5 — local time as epoch seconds, u32 LE |
+| GetImage / SetImage | 6 / 7 — see below |
+| GetProfileInfo / SetProfileInfo | 8 / 9 — `len u8` + profile name |
+| GetPlaybackInfo / SetPlaybackInfo | 10 / 11 — see below |
+
+### SetPlaybackInfo (11)
+
+```
+state     u8      0 = stopped, 1 = playing, 2 = paused
+position  u16 LE  seconds
+duration  u16 LE  seconds (the progress bar shows position / duration)
+artist    u8 length + bytes
+album     u8 length + bytes
+title     u8 length + bytes
+```
+
+The keyboard stores the payload as-is (`GetPlaybackInfo` echoes it back); the dock parses it when drawing
+the media screen: title in large scrolling text, artist below it, then the progress bar.
+The album is not shown.
+
+Strings are rendered with a **Windows-1252** font. UTF-8 shows up as mojibake (`Ð`, `Ñ`, `€` …), so
+non-Latin text has to be transliterated.
+
+Multi-frame payloads (e.g. 134 bytes) are accepted.
+
+### SetImage (7)
+
+Request data: `slot u8`, `offset u32 LE`, then bytes. Slot `0` = screensaver (320×240), slot `1` = artwork.
+
+The upload is a header written at offset 0, followed by the pixel data in chunks written at
+`offset = 9 + pixel byte index` (IO Center uses 49-byte chunks so each request fits in one frame):
+
+```
+total size u32 LE   pixel bytes + 9
+width      u16 LE
+height     u16 LE
+format     u8       1 = RGB565 (2 = PNG, 3 = JPEG, 4 = WebP exist in the enum; only RGB565 was tested)
+```
+
+Pixels are RGB565 little-endian, row-major.
+
+The **artwork slot is drawn as a 70×70 square** above the title on the media screen (where the note icon is
+by default). A 70×70 upload takes about 0.4 s. Uploading a 320×240 image there produces garbage.
+
+## Tools
+
+`darkmount-nowplaying probe` dumps what the dock reports without changing anything, and
+`darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image note`
+sends arbitrary data.

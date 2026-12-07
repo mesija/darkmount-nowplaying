@@ -1,0 +1,78 @@
+"""Command line entry point: darkmount-nowplaying [run|probe|show|clear]."""
+import argparse
+import logging
+import sys
+
+from . import __version__, artwork, protocol
+from .text import to_dock_bytes
+
+
+def cmd_run(args):
+    from .daemon import run
+    run(show_artwork=not args.no_artwork)
+
+
+def cmd_probe(args):
+    kb = protocol.Keyboard(args.device)
+    data = kb.probe()
+    for key, value in data.items():
+        print(f"{key:20} {value.hex(' ')}")
+    info = protocol.parse_playback_info(data["dock_playback_info"])
+    print("playback:", {k: (v.decode("cp1252", "replace") if isinstance(v, bytes) else v) for k, v in info.items()})
+
+
+def cmd_show(args):
+    kb = protocol.Keyboard(args.device)
+    state = {"stopped": protocol.STOPPED, "playing": protocol.PLAYING, "paused": protocol.PAUSED}[args.state]
+    kb.set_playback_info(state, args.position, args.duration,
+                         to_dock_bytes(args.artist), to_dock_bytes(args.album), to_dock_bytes(args.title))
+    if args.image is not None:
+        raw = None if args.image == "note" else artwork.fetch(args.image if "://" in args.image
+                                                              else "file://" + args.image)
+        kb.set_image(protocol.SLOT_ARTWORK, artwork.render(raw), artwork.ART_SIZE, artwork.ART_SIZE)
+
+
+def cmd_clear(args):
+    protocol.Keyboard(args.device).set_playback_info(protocol.STOPPED, 0, 0)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="darkmount-nowplaying",
+                                description="Show the current track on the be quiet! Dark Mount media dock.")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--device", help="hidraw node (default: autodetect)")
+    sub = p.add_subparsers(dest="cmd")
+
+    r = sub.add_parser("run", help="follow MPRIS players (default)")
+    r.add_argument("--no-artwork", action="store_true", help="do not upload album art")
+    r.set_defaults(func=cmd_run)
+
+    sub.add_parser("probe", help="read-only dump of the dock state").set_defaults(func=cmd_probe)
+
+    s = sub.add_parser("show", help="show arbitrary text on the dock")
+    s.add_argument("title")
+    s.add_argument("artist", nargs="?", default="")
+    s.add_argument("--album", default="")
+    s.add_argument("--state", choices=["playing", "paused", "stopped"], default="playing")
+    s.add_argument("--position", type=int, default=0, help="seconds")
+    s.add_argument("--duration", type=int, default=0, help="seconds")
+    s.add_argument("--image", help="path/URL of a cover image, or 'note' for the note icon")
+    s.set_defaults(func=cmd_show)
+
+    sub.add_parser("clear", help="send an empty, stopped track").set_defaults(func=cmd_clear)
+
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    if not getattr(args, "func", None):
+        args = p.parse_args(["run"] + (argv or sys.argv[1:]))
+        args.no_artwork = False
+    try:
+        args.func(args)
+    except protocol.QLinkError as e:
+        sys.exit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()

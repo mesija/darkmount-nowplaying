@@ -1,0 +1,12 @@
+[Unit]
+Description=Show the current MPRIS track on the be quiet! Dark Mount media dock
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/darkmount-nowplaying run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
