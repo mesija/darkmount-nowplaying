@@ -27,6 +27,7 @@ MEDIA_DOCK = 33
 OPEN_SESSION = 1
 CLOSE_SESSION = 2
 GET_SUPPORTED_FEATURES = 4
+GET_ACTIVE_SESSION_INFO = 6
 CLIENT_TYPE_WEB = 2
 
 # MEDIA_DOCK commands
@@ -59,6 +60,10 @@ STATUS_NAMES = [
 
 class QLinkError(OSError):
     pass
+
+
+class OtherClientActive(QLinkError):
+    """Another client (e.g. IO Center Web) holds the active session: we stay out of its way."""
 
 
 def crc16_modbus(data):
@@ -160,9 +165,58 @@ class Keyboard:
                     out += buf[3:buf[0] + 1]
                 return status, bytes(out)
 
-    def session(self, fn):
-        """Open a session, call fn(call) where call(feature, command, data) -> data, close it."""
+    def active_session(self):
+        """(session id, timeout s, client type) of the active session; session id 0 = none.
+
+        Works without opening a session, so other clients are not notified."""
         with self.lock:
+            if self.fd is None:
+                self._open()
+            try:
+                status, data = self._request(0, ROOT, GET_ACTIVE_SESSION_INFO)
+            except (OSError, TimeoutError):
+                self.close()
+                raise
+            if status != 0:
+                return 0, 0, 0
+            data = data + bytes(3)
+            return data[0], data[1], data[2]
+
+    def other_users(self):
+        """PIDs of other processes that have the keyboard's hidraw node open (e.g. Chrome while
+        IO Center Web is connected). GetActiveSessionInfo is no use here: the keyboard keeps
+        reporting the last web session as active long after the tab is closed."""
+        path = self.path or find_hidraw()
+        if not path:
+            raise QLinkError("be quiet! Dark Mount not found (is the udev rule installed?)")
+        path = os.path.realpath(path)
+        me, pids = os.getpid(), []
+        for fd_dir in glob.glob("/proc/[0-9]*/fd"):
+            pid = int(fd_dir.split("/")[2])
+            if pid == me:
+                continue
+            try:
+                for fd in os.listdir(fd_dir):
+                    if os.readlink(f"{fd_dir}/{fd}") == path:
+                        pids.append(pid)
+                        break
+            except OSError:  # process gone, or not ours to inspect
+                continue
+        return pids
+
+    def other_client_active(self):
+        """True while another program (IO Center Web in a browser) has the keyboard open."""
+        return bool(self.other_users())
+
+    def session(self, fn, yield_to_others=True):
+        """Open a session, call fn(call) where call(feature, command, data) -> data, close it.
+
+        Raises OtherClientActive instead when another program (IO Center Web) has the keyboard open."""
+        with self.lock:
+            if yield_to_others:
+                others = self.other_users()
+                if others:
+                    raise OtherClientActive(f"keyboard is in use by PID {', '.join(map(str, others))}")
             for attempt in range(2):
                 try:
                     if self.fd is None:

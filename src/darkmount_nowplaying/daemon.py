@@ -23,6 +23,7 @@ STATES = {"Stopped": protocol.STOPPED, "Playing": protocol.PLAYING, "Paused": pr
 TICK_SECONDS = 1
 DEFAULT_POSITION_INTERVAL = 10
 SEEK_TOLERANCE = 3  # seconds of drift treated as a seek
+PAUSE_RECHECK_SECONDS = 5  # how often to check whether IO Center has gone away
 
 
 class NowPlaying:
@@ -36,6 +37,7 @@ class NowPlaying:
         self.pending = None
         self.art_url = None
         self.art_digest = None  # hash of the pixels last uploaded
+        self.paused_until = 0.0  # while another client (IO Center) is connected
         sub = self.bus.signal_subscribe
         sub(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", MPRIS_PATH, PLAYER_IFACE,
             Gio.DBusSignalFlags.NONE, self._on_signal)
@@ -114,7 +116,8 @@ class NowPlaying:
                 self.art_digest = digest
                 log.info("artwork uploaded: %s", url or "(note icon)")
             except Exception as e:
-                log.warning("artwork upload failed: %s", e)
+                if not isinstance(e, protocol.OtherClientActive):
+                    log.warning("artwork upload failed: %s", e)
                 if self.art_url == url:
                     self.art_url = None  # retry on the next refresh
         threading.Thread(target=work, daemon=True).start()
@@ -122,6 +125,8 @@ class NowPlaying:
     def _refresh(self, periodic=False):
         if not periodic:
             self.pending = None
+        if time.monotonic() < self.paused_until:
+            return False
         try:
             chosen = self.pick(self.players())
             if chosen is None:
@@ -146,6 +151,14 @@ class NowPlaying:
                     log.info("state=%d %s | %s | %s", info["state"],
                              *(info[k].decode("cp1252", "replace") for k in ("artist", "album", "title")))
                 self.last_sent = (payload, now)
+            if self.paused_until:
+                self.paused_until = 0.0
+                log.info("IO Center disconnected: dock updates resumed")
+        except protocol.OtherClientActive:
+            if not self.paused_until:
+                log.info("IO Center is connected: dock updates paused")
+            self.paused_until = time.monotonic() + PAUSE_RECHECK_SECONDS
+            self.last_sent = None  # resend everything once it is gone
         except Exception as e:  # keep the daemon alive (keyboard unplugged, player vanished, ...)
             log.warning("update failed: %s", e)
             self.last_sent = None
@@ -171,9 +184,13 @@ class NowPlaying:
                 and elapsed >= self.position_interval)
 
 
-def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL):
-    NowPlaying(show_artwork=show_artwork, position_interval=position_interval)
+def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True):
+    from . import keys
+    kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
+    NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
     log.info("watching MPRIS players")
+    if with_keys:
+        keys.start(kb, keys.load_config())
     try:
         GLib.MainLoop().run()
     except KeyboardInterrupt:

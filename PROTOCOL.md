@@ -54,9 +54,15 @@ request ID / feature / command do not match the pending request.
 | KeepAlive | 3 | | |
 | GetSupportedFeatures | 4 | | count u8, then (feature u8, version u8) pairs |
 | GetQLinkVersion | 5 | | 4 bytes |
+| GetActiveSessionInfo | 6 | (works with session 0) | session id u8, timeout u8, client type u8 |
 
 Opening a short session for each operation and closing it afterwards works well and does not need
-keep-alives.
+keep-alives. Every OpenSession/CloseSession is announced to other connected clients, and IO Center Web
+reacts to each one, so do not open sessions while it is connected.
+
+`GetActiveSessionInfo` keeps reporting the last web session (client type 2) as active even after the
+IO Center Web tab has been closed, so it cannot tell whether IO Center is still there. On Linux, checking
+whether another process has the hidraw node open works.
 
 ## Media dock (feature 33)
 

@@ -1,0 +1,18 @@
+# ~/.config/darkmount-nowplaying/config.toml
+# Numpad display keys: slot 1-4 = top row left to right, 5-8 = bottom row.
+# Sources: power, server (need [smart]), weather, mic.
+# Keys are redrawn only when their state changes: the images live in the keyboard's flash.
+
+[keys]
+1 = "power"
+2 = "weather"
+3 = "server"
+4 = "mic"
+
+[smart]
+# Base URL of the smart server API (the part before /api/power), e.g. https://example.org/d/<secret path>
+url = ""
+
+[weather]
+lat = 49.553
+lon = 25.594

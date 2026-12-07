@@ -1,7 +1,8 @@
 # darkmount-nowplaying
 
 Show the currently playing track — title, artist, progress bar and album art — on the media dock screen
-of the **be quiet! Dark Mount** keyboard on **Linux**.
+of the **be quiet! Dark Mount** keyboard on **Linux**, and optional status icons (power, weather,
+server, microphone) on the numpad display keys.
 
 The official IO Center does this only on Windows: the web version cannot see what your system is
 playing. This small daemon follows any [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)
@@ -19,7 +20,8 @@ over hidraw.
 - Album art as a 70×70 square above the title; a note icon when the track has none.
 - Picks the playing player; falls back to the last active one when everything is paused.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
-- Uses a short session per update, so it can coexist with IO Center Web.
+- Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
+- Optional: status icons on the eight numpad display keys (see below).
 
 ## Requirements
 
@@ -54,10 +56,37 @@ Open the media (music) screen in the dock menu to see it. Logs: `journalctl --us
 
 Without installing: `PYTHONPATH=src python3 -m darkmount_nowplaying run`.
 
+## Numpad display keys (optional)
+
+The daemon can also draw status icons on the numpad display keys. Copy the example config and pick a source
+for each key (slots 1–4 are the top row, 5–8 the bottom row):
+
+```sh
+mkdir -p ~/.config/darkmount-nowplaying
+cp contrib/config.example.toml ~/.config/darkmount-nowplaying/config.toml
+chmod 600 ~/.config/darkmount-nowplaying/config.toml
+```
+
+| Source | Shows | Redrawn |
+|---|---|---|
+| `power` | white bulb when there is power; black bulb on a bright red key when there is none; the time of the next scheduled change below | on change |
+| `weather` | weather symbol and temperature ([Open-Meteo](https://open-meteo.com/), `[weather] lat/lon`) | at most every 30 min |
+| `server` | white server icon when fine; bright red key on a problem (service down, disk ≥ 90 %, CPU ≥ 85 °C) or no connection | at most every 5 min |
+| `mic` | white microphone when live; bright red key when the default PipeWire/PulseAudio source is muted | on change |
+
+`power` and `server` read `/api/power` and `/api/server` from the author's home server (`[smart] url`);
+the expected JSON fields are in `PowerSource` / `ServerSource` in `keys.py` — adapt them to your own source.
+To toggle the microphone from the key, bind it to **Media → MicMute** in IO Center.
+
+Keys are redrawn only when their state changes, at most 30 times an hour per key, and the last drawn state
+is kept in `~/.cache/darkmount-nowplaying/keys.json`, so restarts do not rewrite them (see *Flash wear*).
+Run with `--no-keys` to leave the keys alone, or `darkmount-nowplaying keys` to drive only the keys.
+
 ## Commands
 
 ```sh
-darkmount-nowplaying run [--no-artwork] [--position-interval 10]   # the daemon (default)
+darkmount-nowplaying run [--no-artwork] [--no-keys] [--position-interval 10]   # the daemon (default)
+darkmount-nowplaying keys                 # only the numpad display keys
 darkmount-nowplaying probe                # read-only dump of what the dock reports
 darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image cover.jpg
 darkmount-nowplaying clear                # empty, stopped track
@@ -76,14 +105,23 @@ progress bar by itself, so the position has to be re-sent. To keep writes low th
 - refreshes the position only every `--position-interval` seconds (default 10; `0` disables it);
 - never uploads the same artwork twice in a row.
 
-The numpad display keys also store their images in flash (they survive re-plugging), which is why this
-project does not animate them.
+The numpad display keys also store their images in flash (they survive re-plugging), which is why they
+only show states, never live graphs.
+
+## IO Center Web
+
+The keyboard only lets one client work at a time, and every session we open makes IO Center Web react.
+Before each update the daemon checks whether another program (the browser running IO Center Web) has the
+keyboard's hidraw node open; if so it pauses, rechecks every 5 s, and resends everything once it is gone.
+(`GetActiveSessionInfo` is not usable for this: the keyboard keeps reporting the last web session as active
+after the tab is closed.)
 
 ## Troubleshooting
 
 - `Dark Mount not found` — check `lsusb | grep 373f` and that the udev rule is installed; re-plug the keyboard.
 - Nothing on the screen — open the media screen from the dock menu; check that `darkmount-nowplaying probe` works.
 - A player is not picked up — check it with `busctl --user list | grep mpris`.
+- Nothing updates and the log says `IO Center is connected` — close the IO Center Web tab.
 
 ## How it was figured out
 

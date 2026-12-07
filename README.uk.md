@@ -1,7 +1,8 @@
 # darkmount-nowplaying
 
 Показує трек, що зараз грає, — назву, виконавця, смугу прогресу й обкладинку — на екрані Media Dock
-клавіатури **be quiet! Dark Mount** у **Linux**.
+клавіатури **be quiet! Dark Mount** у **Linux**, а також (за бажанням) іконки стану на дисплейних
+клавішах нампада: світло, погода, сервер, мікрофон.
 
 Офіційний IO Center робить це тільки на Windows: вебверсія не бачить, що грає в системі. Ця невелика
 служба стежить за будь-яким [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)-плеєром
@@ -18,7 +19,7 @@
 - Обкладинка 70×70 над назвою; якщо обкладинки немає — нота.
 - Вибирає плеєр, який грає; якщо все на паузі — останній активний.
 - Кирилиця транслітерується латиницею, бо шрифт Dock підтримує тільки Windows-1252.
-- Для кожного оновлення відкриває коротку сесію, тому не заважає IO Center Web.
+- Поступається IO Center Web: поки він підключений, служба на паузі, а після закриття надсилає все заново.
 
 ## Встановлення
 
@@ -43,10 +44,34 @@ systemctl --user enable --now darkmount-nowplaying
 
 У меню Dock відкрийте екран музики (Media). Журнал: `journalctl --user -u darkmount-nowplaying -f`.
 
+## Дисплейні клавіші нампада (за бажанням)
+
+```sh
+mkdir -p ~/.config/darkmount-nowplaying
+cp contrib/config.example.toml ~/.config/darkmount-nowplaying/config.toml
+chmod 600 ~/.config/darkmount-nowplaying/config.toml
+```
+
+У `[keys]` для кожної клавіші (1–4 — верхній ряд, 5–8 — нижній) вибирається джерело:
+
+| Джерело | Що показує | Як часто перемальовується |
+|---|---|---|
+| `power` | біла лампочка — світло є; червона клавіша з чорною лампочкою — світла нема; внизу час наступної зміни за графіком | при зміні |
+| `weather` | значок погоди й температура (Open-Meteo, `[weather] lat/lon`) | не частіше ніж раз на 30 хв |
+| `server` | біла іконка — все гаразд; червона клавіша — проблема (сервіс, диск ≥ 90 %, CPU ≥ 85 °C) або нема зв'язку | не частіше ніж раз на 5 хв |
+| `mic` | білий мікрофон — увімкнений; червона клавіша — вимкнений | при зміні |
+
+`power` і `server` читають `/api/power` і `/api/server` з домашнього сервера (`[smart] url`).
+Щоб клавіша мікрофона його перемикала, прив'яжіть її в IO Center до **Media → MicMute**.
+
+Картинки клавіш зберігаються у flash-пам'яті, тому клавіша перемальовується лише при зміні стану,
+не більше 30 разів на годину, а останній стан пам'ятається в `~/.cache/darkmount-nowplaying/keys.json`.
+
 ## Команди
 
 ```sh
-darkmount-nowplaying run [--no-artwork] [--position-interval 10]   # служба (за замовчуванням)
+darkmount-nowplaying run [--no-artwork] [--no-keys] [--position-interval 10]   # служба (за замовчуванням)
+darkmount-nowplaying keys                 # лише дисплейні клавіші
 darkmount-nowplaying probe                # лише читання: що повідомляє Dock
 darkmount-nowplaying show "Назва" "Виконавець" --position 30 --duration 60 --image cover.jpg
 darkmount-nowplaying clear                # порожній трек, стан «зупинено»

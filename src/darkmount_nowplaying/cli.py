@@ -9,7 +9,18 @@ from .text import to_dock_bytes
 
 def cmd_run(args):
     from .daemon import run
-    run(show_artwork=not args.no_artwork, position_interval=args.position_interval)
+    run(show_artwork=not args.no_artwork, position_interval=args.position_interval,
+        with_keys=not args.no_keys)
+
+
+def cmd_keys(args):
+    import time
+    from . import keys
+    cfg = keys.load_config(args.config) if args.config else keys.load_config()
+    if not keys.start(protocol.Keyboard(args.device), cfg):
+        sys.exit("no keys configured: add a [keys] table to ~/.config/darkmount-nowplaying/config.toml")
+    while True:
+        time.sleep(3600)
 
 
 def cmd_probe(args):
@@ -49,7 +60,12 @@ def main(argv=None):
     r.add_argument("--position-interval", type=int, default=10, metavar="SECONDS",
                    help="refresh the progress position every N seconds while playing; 0 = only on "
                         "track/state changes and seeks (default: 10; the keyboard stores this in flash)")
+    r.add_argument("--no-keys", action="store_true", help="do not drive the numpad display keys")
     r.set_defaults(func=cmd_run)
+
+    k = sub.add_parser("keys", help="only drive the numpad display keys (see config.toml)")
+    k.add_argument("--config", help="config file (default: ~/.config/darkmount-nowplaying/config.toml)")
+    k.set_defaults(func=cmd_keys)
 
     sub.add_parser("probe", help="read-only dump of the dock state").set_defaults(func=cmd_probe)
 
@@ -70,7 +86,6 @@ def main(argv=None):
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     if not getattr(args, "func", None):
         args = p.parse_args(["run"] + (argv or sys.argv[1:]))
-        args.no_artwork, args.position_interval = False, 10
     try:
         args.func(args)
     except protocol.QLinkError as e:
