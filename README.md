@@ -19,6 +19,8 @@ over hidraw.
   seeks are sent at once; the progress position is refreshed every 10 s (see *Flash wear* below).
 - Album art as a 70×70 square above the title; a note icon when the track has none.
 - Picks the playing player; falls back to the last active one when everything is paused.
+- Clears the dock (empty track, note icon) when the last player closes and when the daemon stops, so no
+  stale track is left on it after logout or shutdown.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
 - Optional: status icons on the eight numpad display keys, alerts on the light frame, a volume bar on

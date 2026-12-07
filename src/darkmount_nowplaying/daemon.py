@@ -130,8 +130,9 @@ class NowPlaying:
             return False
         try:
             chosen = self.pick(self.players())
-            if chosen is None:
+            if chosen is None:  # no player left: empty track and the note icon
                 payload = protocol.build_playback_info(protocol.STOPPED, 0, 0)
+                self._update_art("")
             else:
                 props = chosen[1]
                 md = props.get("Metadata") or {}
@@ -165,6 +166,22 @@ class NowPlaying:
             self.last_sent = None
         return False
 
+    def clear(self):
+        """Leave an empty, stopped track and the note icon on the dock (on exit), unless already there."""
+        empty = protocol.build_playback_info(protocol.STOPPED, 0, 0)
+        try:
+            if not self.last_sent or self.last_sent[0] != empty:
+                self.kb.session(lambda call: call(protocol.MEDIA_DOCK, protocol.DOCK_SET_PLAYBACK_INFO, empty))
+            if self.show_artwork:
+                pixels = artwork.render(None)
+                if hashlib.sha1(pixels).digest() != self.art_digest:
+                    self.kb.set_image(protocol.SLOT_ARTWORK, pixels, artwork.ART_SIZE, artwork.ART_SIZE)
+            log.info("dock cleared")
+        except protocol.OtherClientActive:
+            log.info("dock not cleared: IO Center is connected")
+        except Exception as e:
+            log.warning("dock not cleared: %s", e)
+
     def _should_send(self, payload, now):
         """Send at once on track/state/duration changes and seeks; otherwise refresh the position
         only every position_interval seconds while playing."""
@@ -192,7 +209,7 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     cfg = keys.load_config()
     if with_actions:  # keys bound to Media -> MicMute or Open Browser in IO Center
         actions.ActionListener(open_targets=actions.open_targets_from_config(cfg))
-    NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
+    now_playing = NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
     log.info("watching MPRIS players")
     if with_keys:
         keys.start(kb, cfg)
@@ -208,6 +225,7 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     try:
         loop.run()
     finally:
+        now_playing.clear()  # do not leave the last track on the dock after logout or shutdown
         if game:
             game.stop()  # restore the keyboard's game mode
         if frame:
