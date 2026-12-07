@@ -1,4 +1,4 @@
-"""Real-time lighting over the keyboard's standard HID LampArray interface, and frame alerts.
+"""Real-time lighting over the keyboard's standard HID LampArray interface: frame alerts and volume.
 
 The Dark Mount exposes a HID LampArray (usage page 0x59, USB interface 3): the interface Windows Dynamic
 Lighting uses. Turning AutonomousMode off hands every lamp to the host; colours set then are not stored,
@@ -14,7 +14,9 @@ import glob
 import logging
 import math
 import os
+import re
 import struct
+import subprocess
 import threading
 import time
 
@@ -35,6 +37,7 @@ MULTI_MAX = 8
 # On the Dark Mount, lamps bound to inputs 1-105 are keys; 106-201 are the light frame around the
 # keyboard and numpad.
 FRAME_FIRST_BINDING = 106
+F_KEY_BINDINGS = range(88, 100)  # F1-F12 (87 is Esc)
 
 LIGHTINGS = 16
 GET_LAYER_CONFIG = 5
@@ -82,6 +85,8 @@ class LampArray:
             os.close(self.fd)
             raise
         self.frame = [i for i, b in enumerate(self.bindings) if b >= FRAME_FIRST_BINDING]
+        by_binding = {b: i for i, b in enumerate(self.bindings)}
+        self.fkeys = [by_binding[b] for b in F_KEY_BINDINGS if b in by_binding]
 
     def _get(self, report, size):
         buf = bytearray([report]) + bytearray(size)
@@ -133,32 +138,79 @@ def _scale(rgb, k):
     return tuple(round(v * k) for v in rgb)
 
 
-class FrameAlerts:
-    """Light the frame while something needs attention:
+class VolumeWatcher:
+    """Calls on_change(percent, muted) when the default output's volume or mute state changes."""
 
-    - no power: solid red
-    - server problem or unreachable: red pulse
-    - scheduled power cut within 15 minutes: orange pulse
+    def __init__(self, on_change):
+        self.on_change = on_change
+        self.last = None
+        threading.Thread(target=self._watch, daemon=True, name="volume").start()
+
+    @staticmethod
+    def read():
+        vol = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True,
+                             text=True, timeout=5).stdout
+        mute = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], capture_output=True,
+                              text=True, timeout=5).stdout
+        pcts = [int(m) for m in re.findall(r"(\d+)%", vol)]
+        if not pcts:
+            return None
+        return round(sum(pcts) / len(pcts)), "yes" in mute
+
+    def _watch(self):
+        while True:
+            try:
+                self.last = self.read()  # baseline: do not show anything at start-up
+                proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
+                for line in proc.stdout:
+                    if "sink" not in line or "change" not in line or "sink-input" in line:
+                        continue
+                    now = self.read()
+                    if now and now != self.last:
+                        self.last = now
+                        self.on_change(*now)
+            except Exception as e:
+                log.debug("volume watcher: %s", e)
+            time.sleep(5)
+
+
+class Lights:
+    """Real-time lighting on top of the keyboard's own profile.
+
+    - Frame alerts: no power = solid red; server problem or unreachable = red pulse;
+      scheduled power cut within 15 minutes = orange pulse.
+    - Volume: for a moment after the volume changes, F1-F12 show it as a bar (red when muted).
+
+    The lamps are taken only while something is shown, and handed back afterwards.
     """
     FPS = 15
     PULSE_PERIOD = 2.0
+    VOLUME_SECONDS = 2.0
+    VOLUME_ON = (255, 255, 255)
+    VOLUME_OFF = (0, 0, 0)
 
-    def __init__(self, kb, power=None, server=None):
+    def __init__(self, kb, power=None, server=None, volume=False):
         self.kb = kb
         self.sources = [s for s in (power, server) if s]
         self.values = {}
         self.next_poll = {s.name: 0 for s in self.sources}
         self.lamps = None
         self.base = None
-        self.shown = None
+        self.shown = None          # (alert, volume) currently on the lamps
+        self.volume = None         # (percent, muted, until)
         self.busy_checked, self.busy = 0, False
         self.lock = threading.Lock()
-        threading.Thread(target=self._loop, daemon=True, name="frame").start()
+        self.wake = threading.Event()
+        if volume:
+            VolumeWatcher(self._volume_changed)
+        threading.Thread(target=self._loop, daemon=True, name="lights").start()
+
+    def _volume_changed(self, percent, muted):
+        self.volume = (percent, muted, time.monotonic() + self.VOLUME_SECONDS)
+        self.wake.set()
 
     def alert(self):
         power, server = self.values.get("power"), self.values.get("server")
-        if self.busy:
-            return None
         if power and power["state"] == "off":
             return ("solid", RED)
         if server and server["status"] != "ok":
@@ -174,7 +226,7 @@ class FrameAlerts:
                 try:
                     self.values[src.name] = src.read()
                 except Exception as e:
-                    log.debug("frame: %s unavailable: %s", src.name, e)
+                    log.debug("lights: %s unavailable: %s", src.name, e)
         if now - self.busy_checked >= 5:  # leave the lighting alone while IO Center is open
             self.busy_checked = now
             try:
@@ -185,34 +237,64 @@ class FrameAlerts:
     def _loop(self):
         while True:
             now = time.monotonic()
+            animated = False
             try:
                 self._poll(now)
-                self._show(self.alert(), now)
+                vol = self.volume if self.volume and now < self.volume[2] else None
+                alert = None if self.busy else self.alert()
+                if self.busy:
+                    vol = None
+                animated = self._show(alert, vol[:2] if vol else None, now)
             except Exception as e:  # unplugged, permissions, ...
-                log.warning("frame: %s", e)
+                log.warning("lights: %s", e)
                 self._drop()
                 time.sleep(10)
-            time.sleep(1 / self.FPS if self.shown and self.shown[0] == "pulse" else 1)
+            self.wake.wait(1 / self.FPS if animated else 1)
+            self.wake.clear()
 
-    def _show(self, alert, now):
+    def _show(self, alert, vol, now):
+        """Bring the lamps up to date; returns True while something animates."""
         with self.lock:
-            if alert != self.shown:
-                log.info("frame: %s", f"{alert[0]} {alert[1]}" if alert else "released")
-            if alert is None:
+            if alert != (self.shown or (None,))[0]:
+                log.info("frame: %s", f"{alert[0]} {alert[1]}" if alert else "clear")
+            if alert is None and vol is None:
                 self._release()
-                return
-            if self.lamps is None:
+                return False
+            fresh = self.lamps is None
+            if fresh:
                 self.base = profile_colour(self.kb)
                 self.lamps = LampArray()
                 self.lamps.autonomous(False)
                 self.lamps.fill(self.base)
-            kind, rgb = alert
-            if kind == "pulse":
+            prev_alert, prev_vol = self.shown or (None, None)
+            # frame
+            if alert and alert[0] == "pulse":
                 k = 0.15 + 0.85 * (0.5 + 0.5 * math.sin(2 * math.pi * now / self.PULSE_PERIOD))
-                self.lamps.paint(self.lamps.frame, _scale(rgb, k))
-            elif alert != self.shown:
-                self.lamps.paint(self.lamps.frame, rgb)
-            self.shown = alert
+                self.lamps.paint(self.lamps.frame, _scale(alert[1], k))
+            elif fresh or alert != prev_alert:
+                self.lamps.paint(self.lamps.frame, alert[1] if alert else self.base)
+            # F1-F12
+            if vol != prev_vol or fresh:
+                self._paint_volume(vol)
+            self.shown = (alert, vol)
+            return bool(vol) or bool(alert and alert[0] == "pulse")
+
+    def _paint_volume(self, vol):
+        keys = self.lamps.fkeys
+        if vol is None:
+            self.lamps.paint(keys, self.base)
+            return
+        percent, muted = vol
+        if muted:
+            self.lamps.paint(keys, RED)
+            return
+        lit = min(len(keys), round(percent / 100 * len(keys)))
+        if percent > 0:
+            lit = max(lit, 1)
+        if lit:
+            self.lamps.paint(keys[:lit], ORANGE if percent > 100 else self.VOLUME_ON)
+        if lit < len(keys):
+            self.lamps.paint(keys[lit:], self.VOLUME_OFF)
 
     def _release(self):
         if self.lamps is not None:
@@ -231,7 +313,7 @@ class FrameAlerts:
         with self.lock:
             try:
                 if self.lamps is not None:
-                    log.info("frame: lamps handed back to the keyboard")
+                    log.info("lights: lamps handed back to the keyboard")
                 self._release()
             except OSError:
                 pass
@@ -239,12 +321,19 @@ class FrameAlerts:
 
 def start(kb, cfg):
     frame = cfg.get("frame") or {}
-    if not frame.get("alerts"):
+    lighting = cfg.get("lighting") or {}
+    alerts = bool(frame.get("alerts") or lighting.get("alerts"))
+    volume = bool(lighting.get("volume"))
+    power = server = None
+    if alerts:
+        url = (cfg.get("smart") or {}).get("url")
+        if url:
+            from .keys import PowerSource, ServerSource
+            power, server = PowerSource(url), ServerSource(url)
+        else:
+            log.warning("frame alerts need [smart] url")
+            alerts = False
+    if not alerts and not volume:
         return None
-    from .keys import PowerSource, ServerSource
-    url = (cfg.get("smart") or {}).get("url")
-    if not url:
-        log.warning("[frame] alerts need [smart] url")
-        return None
-    log.info("frame alerts: power, server")
-    return FrameAlerts(kb, PowerSource(url), ServerSource(url))
+    log.info("lighting: %s", ", ".join(n for n, on in (("frame alerts", alerts), ("volume on F1-F12", volume)) if on))
+    return Lights(kb, power, server, volume)

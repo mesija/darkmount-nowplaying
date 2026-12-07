@@ -170,7 +170,8 @@ Besides QLink, the keyboard exposes a standard HID LampArray (usage page `0x59`)
 | 6 LampArrayControl | autonomous mode u8 |
 
 There are 201 lamps. Their positions form a coarse grid rather than real geometry. The input binding is
-the keyboard's own key index: 1–105 are keys, 106–201 the light frame around the keyboard and numpad.
+the keyboard's own key index: 1–105 are keys (87 Esc, 88–99 F1–F12), 106–201 the light frame around the
+keyboard and numpad.
 
 Setting autonomous mode to 0 hands every lamp to the host; setting it back to 1 restores the keyboard's
 lighting profile. Nothing is stored. There is no partial control: lamps the host has not set keep the last

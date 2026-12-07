@@ -21,7 +21,8 @@ over hidraw.
 - Picks the playing player; falls back to the last active one when everything is paused.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
-- Optional: status icons on the eight numpad display keys, and alerts on the light frame (see below).
+- Optional: status icons on the eight numpad display keys, alerts on the light frame and a volume bar on
+  F1–F12 (see below).
 - Makes keys bound to **Media → MicMute** work on Linux, and opens URLs from your config on key press (see below).
 
 ## Requirements
@@ -83,7 +84,7 @@ Keys are redrawn only when their state changes, at most 30 times an hour per key
 is kept in `~/.cache/darkmount-nowplaying/keys.json`, so restarts do not rewrite them (see *Flash wear*).
 Run with `--no-keys` to leave the keys alone, or `darkmount-nowplaying keys` to drive only the keys.
 
-## Frame alerts (optional)
+## Frame alerts and volume bar (optional)
 
 The keyboard also has a standard HID **LampArray** interface (the one Windows Dynamic Lighting uses), which
 allows real-time lighting without writing to flash. With `[frame] alerts = true` in `config.toml` the daemon
@@ -98,8 +99,11 @@ lights the frame around the keyboard and numpad while something needs attention:
 The data comes from the same `[smart] url` as the `power` and `server` keys. While no alert is active the
 lighting belongs to the keyboard as usual. LampArray has no partial control, so during an alert the keys are
 filled with your profile's colour (read from the keyboard); animated effects pause until the alert is over.
+With `[lighting] volume = true`, F1–F12 show the output volume as a white bar for 2 seconds after it changes
+(orange above 100 %, all red when muted), whether it was changed from the keyboard's dial or anywhere else.
+
 The lighting is handed back when the daemon stops, and left alone while IO Center Web is open.
-`--no-lighting` turns this off.
+`--no-lighting` turns all of this off.
 
 ## MicMute keys and opening URLs
 

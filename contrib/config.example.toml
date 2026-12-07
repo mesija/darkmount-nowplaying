@@ -28,3 +28,7 @@ lon = 25.594
 # no power = solid red, server problem = red pulse, power cut within 15 min = orange pulse.
 [frame]
 alerts = false
+
+# Show the volume as a bar on F1-F12 for a moment after it changes (red when muted).
+[lighting]
+volume = false
