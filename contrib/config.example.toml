@@ -32,3 +32,12 @@ alerts = false
 # Show the volume as a bar on F1-F12 for a moment after it changes (red when muted).
 [lighting]
 volume = false
+
+# While a game has the focus (X11): light only the keys it uses (the rest dimmed) and turn on the
+# keyboard's game mode. Steam games (Proton too) are detected automatically; add the WM_CLASS of
+# other games to `classes` (see `xprop WM_CLASS`).
+[game]
+enabled = false
+# keys = ["ESC", "TAB", "1", "2", "3", "4", "5", "Q", "W", "E", "R", "F", "A", "S", "D", "LSHIFT", "LCTRL", "SPACE", "M"]
+# game_mode = true
+# classes = ["minecraft-launcher"]

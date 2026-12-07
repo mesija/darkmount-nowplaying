@@ -187,7 +187,7 @@ class NowPlaying:
 
 def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True, with_actions=True,
         with_lighting=True):
-    from . import actions, keys, lighting
+    from . import actions, games, keys, lighting
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
     cfg = keys.load_config()
     if with_actions:  # keys bound to Media -> MicMute or Open Browser in IO Center
@@ -197,6 +197,7 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     if with_keys:
         keys.start(kb, cfg)
     frame = lighting.start(kb, cfg) if with_lighting else None
+    game = games.start(kb, cfg, frame)
     loop = GLib.MainLoop()
 
     def quit_(*_):
@@ -207,5 +208,7 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     try:
         loop.run()
     finally:
+        if game:
+            game.stop()  # restore the keyboard's game mode
         if frame:
             frame.stop()  # never leave the lamps in host mode

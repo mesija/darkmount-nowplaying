@@ -21,8 +21,8 @@ over hidraw.
 - Picks the playing player; falls back to the last active one when everything is paused.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
-- Optional: status icons on the eight numpad display keys, alerts on the light frame and a volume bar on
-  F1–F12 (see below).
+- Optional: status icons on the eight numpad display keys, alerts on the light frame, a volume bar on
+  F1–F12 and a game profile (see below).
 - Makes keys bound to **Media → MicMute** work on Linux, and opens URLs from your config on key press (see below).
 
 ## Requirements
@@ -104,6 +104,16 @@ With `[lighting] volume = true`, F1–F12 show the output volume as a white bar 
 
 The lighting is handed back when the daemon stops, and left alone while IO Center Web is open.
 `--no-lighting` turns all of this off.
+
+## Game profile (optional, X11)
+
+With `[game] enabled = true`, while a game has the focus only the keys it uses are lit (in your profile's
+colour, the rest dimmed) and the keyboard's game mode is turned on; both are undone when you switch away or
+quit. Steam games, Proton included, are detected from `SteamAppId` in the window's process environment;
+add the `WM_CLASS` of other games to `classes` (`xprop WM_CLASS`, then click the window). The keys default
+to Esc, Tab, 1–5, Q, W, E, R, F, A, S, D, M, left Shift, left Ctrl and Space; change them with `keys`
+(names as on the keycaps: `"W"`, `"SPACE"`, `"LSHIFT"`, `"F5"`, `"KP1"`, …). Frame alerts and the volume
+bar still show on top. The active window is followed with `xprop`, so this needs an X11 session.
 
 ## MicMute keys and opening URLs
 

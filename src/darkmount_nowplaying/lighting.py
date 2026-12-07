@@ -85,8 +85,8 @@ class LampArray:
             os.close(self.fd)
             raise
         self.frame = [i for i, b in enumerate(self.bindings) if b >= FRAME_FIRST_BINDING]
-        by_binding = {b: i for i, b in enumerate(self.bindings)}
-        self.fkeys = [by_binding[b] for b in F_KEY_BINDINGS if b in by_binding]
+        self.by_binding = {b: i for i, b in enumerate(self.bindings)}
+        self.fkeys = [self.by_binding[b] for b in F_KEY_BINDINGS if b in self.by_binding]
 
     def _get(self, report, size):
         buf = bytearray([report]) + bytearray(size)
@@ -180,9 +180,11 @@ class Lights:
     - Frame alerts: no power = solid red; server problem or unreachable = red pulse;
       scheduled power cut within 15 minutes = orange pulse.
     - Volume: for a moment after the volume changes, F1-F12 show it as a bar (red when muted).
+    - Game: while a game has the focus, only its keys are lit (in the profile colour), the rest dimmed.
 
     The lamps are taken only while something is shown, and handed back afterwards.
     """
+    GAME_DIM = 0.06
     FPS = 15
     PULSE_PERIOD = 2.0
     VOLUME_SECONDS = 2.0
@@ -196,7 +198,9 @@ class Lights:
         self.next_poll = {s.name: 0 for s in self.sources}
         self.lamps = None
         self.base = None
-        self.shown = None          # (alert, volume) currently on the lamps
+        self.shown = None          # (alert, volume, game) currently on the lamps
+        self.game = None           # key bindings to light while a game is focused
+        self.colours = {}          # lamp -> base colour (profile colour, or the game layout)
         self.volume = None         # (percent, muted, until)
         self.busy_checked, self.busy = 0, False
         self.lock = threading.Lock()
@@ -204,6 +208,10 @@ class Lights:
         if volume:
             VolumeWatcher(self._volume_changed)
         threading.Thread(target=self._loop, daemon=True, name="lights").start()
+
+    def set_game(self, bindings):
+        self.game = tuple(bindings) if bindings else None
+        self.wake.set()
 
     def _volume_changed(self, percent, muted):
         self.volume = (percent, muted, time.monotonic() + self.VOLUME_SECONDS)
@@ -244,7 +252,8 @@ class Lights:
                 alert = None if self.busy else self.alert()
                 if self.busy:
                     vol = None
-                animated = self._show(alert, vol[:2] if vol else None, now)
+                game = None if self.busy else self.game
+                animated = self._show(alert, vol[:2] if vol else None, game, now)
             except Exception as e:  # unplugged, permissions, ...
                 log.warning("lights: %s", e)
                 self._drop()
@@ -252,12 +261,12 @@ class Lights:
             self.wake.wait(1 / self.FPS if animated else 1)
             self.wake.clear()
 
-    def _show(self, alert, vol, now):
+    def _show(self, alert, vol, game, now):
         """Bring the lamps up to date; returns True while something animates."""
         with self.lock:
             if alert != (self.shown or (None,))[0]:
                 log.info("frame: %s", f"{alert[0]} {alert[1]}" if alert else "clear")
-            if alert is None and vol is None:
+            if alert is None and vol is None and game is None:
                 self._release()
                 return False
             fresh = self.lamps is None
@@ -265,25 +274,47 @@ class Lights:
                 self.base = profile_colour(self.kb)
                 self.lamps = LampArray()
                 self.lamps.autonomous(False)
-                self.lamps.fill(self.base)
-            prev_alert, prev_vol = self.shown or (None, None)
+            prev_alert, prev_vol, prev_game = self.shown or (None, None, None)
+            if fresh or game != prev_game:  # new base layer: repaint everything
+                self._layout(game)
+                self._paint_base(range(self.lamps.count))
+                fresh = True
             # frame
             if alert and alert[0] == "pulse":
                 k = 0.15 + 0.85 * (0.5 + 0.5 * math.sin(2 * math.pi * now / self.PULSE_PERIOD))
                 self.lamps.paint(self.lamps.frame, _scale(alert[1], k))
-            elif fresh or alert != prev_alert:
-                self.lamps.paint(self.lamps.frame, alert[1] if alert else self.base)
+            elif alert and (fresh or alert != prev_alert):
+                self.lamps.paint(self.lamps.frame, alert[1])
+            elif not alert and prev_alert and not fresh:
+                self._paint_base(self.lamps.frame)
             # F1-F12
-            if vol != prev_vol or fresh:
+            if vol and (vol != prev_vol or fresh):
                 self._paint_volume(vol)
-            self.shown = (alert, vol)
+            elif not vol and prev_vol and not fresh:
+                self._paint_base(self.lamps.fkeys)
+            self.shown = (alert, vol, game)
             return bool(vol) or bool(alert and alert[0] == "pulse")
+
+    def _layout(self, game):
+        if game is None:
+            self.colours = {i: self.base for i in range(self.lamps.count)}
+            return
+        lit = self.base if any(self.base) else (255, 255, 255)
+        dim = _scale(lit, self.GAME_DIM)
+        self.colours = {i: dim for i in range(self.lamps.count)}
+        for binding in game:
+            if binding in self.lamps.by_binding:
+                self.colours[self.lamps.by_binding[binding]] = lit
+
+    def _paint_base(self, lamps):
+        groups = {}
+        for i in lamps:
+            groups.setdefault(self.colours.get(i, self.base), []).append(i)
+        for rgb, ids in groups.items():
+            self.lamps.paint(ids, rgb)
 
     def _paint_volume(self, vol):
         keys = self.lamps.fkeys
-        if vol is None:
-            self.lamps.paint(keys, self.base)
-            return
         percent, muted = vol
         if muted:
             self.lamps.paint(keys, RED)
@@ -324,6 +355,7 @@ def start(kb, cfg):
     lighting = cfg.get("lighting") or {}
     alerts = bool(frame.get("alerts") or lighting.get("alerts"))
     volume = bool(lighting.get("volume"))
+    game = bool((cfg.get("game") or {}).get("enabled"))
     power = server = None
     if alerts:
         url = (cfg.get("smart") or {}).get("url")
@@ -333,7 +365,8 @@ def start(kb, cfg):
         else:
             log.warning("frame alerts need [smart] url")
             alerts = False
-    if not alerts and not volume:
+    if not (alerts or volume or game):
         return None
-    log.info("lighting: %s", ", ".join(n for n, on in (("frame alerts", alerts), ("volume on F1-F12", volume)) if on))
+    log.info("lighting: %s", ", ".join(n for n, on in (("frame alerts", alerts), ("volume on F1-F12", volume),
+                                                         ("game keys", game)) if on))
     return Lights(kb, power, server, volume)

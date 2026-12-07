@@ -156,6 +156,11 @@ MicMute sends no HID key code at all (the microphone state does not change on Li
 act on this notification. Other commands of the feature: GetBindings 1, SetBinding 2, ClearBinding 3,
 GetConfig 4, SetConfig 5, GetBinding 6; notifications BindingChanged 1, ConfigChanged 3.
 
+## Keyboard state (feature 7, KEYBOARD)
+
+`GetState` (4) returns one byte and `SetState` (5) takes one: bit 0 = game mode (also toggled with
+Fn + Pause), bit 1 = Snap Tap. The keyboard announces changes with the `StateChanged` (2) notification.
+
 ## LampArray (USB interface 3)
 
 Besides QLink, the keyboard exposes a standard HID LampArray (usage page `0x59`) with feature reports only:
