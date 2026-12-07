@@ -184,9 +184,11 @@ class NowPlaying:
                 and elapsed >= self.position_interval)
 
 
-def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True):
-    from . import keys
+def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True, with_actions=True):
+    from . import actions, keys
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
+    if with_actions:
+        actions.ActionListener()  # e.g. keys bound to Media -> MicMute in IO Center
     NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
     log.info("watching MPRIS players")
     if with_keys:

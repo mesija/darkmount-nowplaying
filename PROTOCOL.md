@@ -131,6 +131,27 @@ bottom row. IO Center sends a 120×120 **JPEG** (format 3), rotated 90° clockwi
 A ~3.7 KB image takes ≈0.6 s and is stored in flash (it survives re-plugging), so these keys are
 not suitable for frequently changing content.
 
+## Binding notifications (feature 17, BINDINGS)
+
+When a key with a software action is pressed, the keyboard broadcasts an **ActionFired** notification
+(command 2) on the vendor interface. It reaches every process that has the hidraw node open, even
+without an open session. Data: `key id u16 LE`, one byte (seen as `01`), `function type u8`, `action u8`.
+
+Example, numpad key 112 bound to Media → MicMute:
+
+```
+0b 00 e4 00 00 11 02 | 70 00 01 02 04
+```
+
+Function types: 0 Default, 1 StandardKey, 2 Media, 3 Mouse, 4 OpenFolder, 5 OpenFile, 6 OpenBrowser,
+7 WindowsShortcut, 8 Profile, 9 Backlight, 10 Macro, 11 AltCode, 12 Disable.
+Media actions: 1 IncreaseVolume, 2 DecreaseVolume, 3 Mute, 4 MicMute, 5 NextTrack, 6 PrevTrack,
+7 PlayPause, 8 Stop, 9 LaunchVolume, 10 SpecificSound.
+
+MicMute sends no HID key code at all (the microphone state does not change on Linux), so the host has to
+act on this notification. Other commands of the feature: GetBindings 1, SetBinding 2, ClearBinding 3,
+GetConfig 4, SetConfig 5, GetBinding 6; notifications BindingChanged 1, ConfigChanged 3.
+
 ## Tools
 
 `darkmount-nowplaying probe` dumps what the dock reports without changing anything, and

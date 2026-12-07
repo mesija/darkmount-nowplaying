@@ -28,7 +28,7 @@ NUMPAD = 32
 NUMPAD_SET_IMAGE = 2
 IMAGE_JPEG = 3
 STATE_FILE = os.path.expanduser("~/.cache/darkmount-nowplaying/keys.json")
-RENDER_VERSION = 4  # bump when icons change, so keys are redrawn once
+RENDER_VERSION = 5  # bump when icons change, so keys are redrawn once
 
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_SYMBOLS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -93,11 +93,13 @@ def _bulb_outline(d, color, cx=60, cy=44, width=4):
 
 
 def render_power(state):
-    """Power on: white bulb on black. Power off: black bulb and caption on a bright red key."""
+    """Power on: white bulb on black. Power off: struck-out black bulb and caption on a bright red key."""
     nxt = state.get("next")
     if state["state"] == "off":
         img, d = _canvas(ALERT_BG)
         _bulb(d, BLACK)
+        d.line([24, 10, 96, 82], fill=ALERT_BG, width=13)  # gap around the slash
+        d.line([26, 12, 94, 80], fill=BLACK, width=6)
         caption_color = BLACK
     elif state["state"] == "on":
         img, d = _canvas()

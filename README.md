@@ -22,6 +22,7 @@ over hidraw.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
 - Optional: status icons on the eight numpad display keys (see below).
+- Makes keys bound to **Media → MicMute** in IO Center work on Linux (see below).
 
 ## Requirements
 
@@ -69,23 +70,31 @@ chmod 600 ~/.config/darkmount-nowplaying/config.toml
 
 | Source | Shows | Redrawn |
 |---|---|---|
-| `power` | white bulb when there is power; black bulb on a bright red key when there is none; the time of the next scheduled change below | on change |
+| `power` | white bulb when there is power; struck-out black bulb on a bright red key when there is none; the time of the next scheduled change below | on change |
 | `weather` | weather symbol and temperature ([Open-Meteo](https://open-meteo.com/), `[weather] lat/lon`) | at most every 30 min |
 | `server` | white server icon when fine; bright red key on a problem (service down, disk ≥ 90 %, CPU ≥ 85 °C) or no connection | at most every 5 min |
 | `mic` | white microphone when live; bright red key when the default PipeWire/PulseAudio source is muted | on change |
 
 `power` and `server` read `/api/power` and `/api/server` from the author's home server (`[smart] url`);
 the expected JSON fields are in `PowerSource` / `ServerSource` in `keys.py` — adapt them to your own source.
-To toggle the microphone from the key, bind it to **Media → MicMute** in IO Center.
+To toggle the microphone from the key, bind it to **Media → MicMute** in IO Center (see below).
 
 Keys are redrawn only when their state changes, at most 30 times an hour per key, and the last drawn state
 is kept in `~/.cache/darkmount-nowplaying/keys.json`, so restarts do not rewrite them (see *Flash wear*).
 Run with `--no-keys` to leave the keys alone, or `darkmount-nowplaying keys` to drive only the keys.
 
+## MicMute keys
+
+A key bound to **Media → MicMute** in IO Center sends no key code to the computer: the keyboard only
+broadcasts a notification on its vendor interface, and IO Center for Windows mutes the microphone itself.
+The daemon listens for these notifications (without opening a session, so IO Center Web is not disturbed)
+and toggles the default source with `pactl set-source-mute @DEFAULT_SOURCE@ toggle`. It works with or
+without the numpad display keys; run with `--no-actions` to turn it off.
+
 ## Commands
 
 ```sh
-darkmount-nowplaying run [--no-artwork] [--no-keys] [--position-interval 10]   # the daemon (default)
+darkmount-nowplaying run [--no-artwork] [--no-keys] [--no-actions] [--position-interval 10]   # the daemon (default)
 darkmount-nowplaying keys                 # only the numpad display keys
 darkmount-nowplaying probe                # read-only dump of what the dock reports
 darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image cover.jpg

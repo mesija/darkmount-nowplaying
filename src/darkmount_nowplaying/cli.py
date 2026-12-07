@@ -10,7 +10,7 @@ from .text import to_dock_bytes
 def cmd_run(args):
     from .daemon import run
     run(show_artwork=not args.no_artwork, position_interval=args.position_interval,
-        with_keys=not args.no_keys)
+        with_keys=not args.no_keys, with_actions=not args.no_actions)
 
 
 def cmd_keys(args):
@@ -61,6 +61,8 @@ def main(argv=None):
                    help="refresh the progress position every N seconds while playing; 0 = only on "
                         "track/state changes and seeks (default: 10; the keyboard stores this in flash)")
     r.add_argument("--no-keys", action="store_true", help="do not drive the numpad display keys")
+    r.add_argument("--no-actions", action="store_true",
+                   help="ignore keys bound to Media -> MicMute (normally the microphone is toggled)")
     r.set_defaults(func=cmd_run)
 
     k = sub.add_parser("keys", help="only drive the numpad display keys (see config.toml)")
