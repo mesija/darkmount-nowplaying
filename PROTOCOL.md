@@ -156,6 +156,29 @@ MicMute sends no HID key code at all (the microphone state does not change on Li
 act on this notification. Other commands of the feature: GetBindings 1, SetBinding 2, ClearBinding 3,
 GetConfig 4, SetConfig 5, GetBinding 6; notifications BindingChanged 1, ConfigChanged 3.
 
+## LampArray (USB interface 3)
+
+Besides QLink, the keyboard exposes a standard HID LampArray (usage page `0x59`) with feature reports only:
+
+| Report | Content |
+|---|---|
+| 1 LampArrayAttributes | lamp count u16, bounding box w/h/d u32 µm (440×140×50 mm), kind u32 (1 = keyboard), min update interval u32 µs (33 333) |
+| 2 LampAttributesRequest | lamp id u16 |
+| 3 LampAttributesResponse | lamp id u16, x/y/z u32, update latency u32, purposes u32, red/green/blue level counts u8, programmable u8, input binding u8 |
+| 4 LampMultiUpdate | count u8, flags u8 (1 = update complete), 8 lamp ids u16, 8 × RGB |
+| 5 LampRangeUpdate | flags u8, first id u16, last id u16, RGB |
+| 6 LampArrayControl | autonomous mode u8 |
+
+There are 201 lamps. Their positions form a coarse grid rather than real geometry. The input binding is
+the keyboard's own key index: 1–105 are keys, 106–201 the light frame around the keyboard and numpad.
+
+Setting autonomous mode to 0 hands every lamp to the host; setting it back to 1 restores the keyboard's
+lighting profile. Nothing is stored. There is no partial control: lamps the host has not set keep the last
+colour the host gave them (not the profile's), so a host that only wants to change the frame has to fill
+the keys itself. The profile is readable over QLink: LIGHTINGS (16) `GetLayerConfig` (5) with layer 0
+returns `effect u8 (0 Static … 6 Off), direction u8, brightness u8 (%), speed u8, colour mode u8
+(0 single, 1 dual, 2 gradient, 3 oriented gradient)`, then the colours (single: RGB at bytes 5–7).
+
 ## Tools
 
 `darkmount-nowplaying probe` dumps what the dock reports without changing anything, and

@@ -10,7 +10,8 @@ from .text import to_dock_bytes
 def cmd_run(args):
     from .daemon import run
     run(show_artwork=not args.no_artwork, position_interval=args.position_interval,
-        with_keys=not args.no_keys, with_actions=not args.no_actions)
+        with_keys=not args.no_keys, with_actions=not args.no_actions,
+        with_lighting=not args.no_lighting)
 
 
 def cmd_keys(args):
@@ -25,7 +26,7 @@ def cmd_keys(args):
 
 def cmd_probe(args):
     kb = protocol.Keyboard(args.device)
-    data = kb.probe()
+    data = kb.probe()  # read-only, so it may run while the daemon or IO Center is connected
     for key, value in data.items():
         print(f"{key:20} {value.hex(' ')}")
     info = protocol.parse_playback_info(data["dock_playback_info"])
@@ -63,6 +64,7 @@ def main(argv=None):
     r.add_argument("--no-keys", action="store_true", help="do not drive the numpad display keys")
     r.add_argument("--no-actions", action="store_true",
                    help="ignore keys bound to Media -> MicMute (normally the microphone is toggled)")
+    r.add_argument("--no-lighting", action="store_true", help="do not show frame alerts (see config.toml)")
     r.set_defaults(func=cmd_run)
 
     k = sub.add_parser("keys", help="only drive the numpad display keys (see config.toml)")

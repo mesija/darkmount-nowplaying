@@ -116,6 +116,15 @@ def build_frames(session, request_id, feature, command, data=b""):
     return frames
 
 
+def _is_ours(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmdline = f.read()
+    except OSError:
+        return False
+    return b"darkmount-nowplaying" in cmdline or b"darkmount_nowplaying" in cmdline
+
+
 class Keyboard:
     """Minimal QLink client. Every operation runs in its own short session."""
 
@@ -193,7 +202,7 @@ class Keyboard:
         me, pids = os.getpid(), []
         for fd_dir in glob.glob("/proc/[0-9]*/fd"):
             pid = int(fd_dir.split("/")[2])
-            if pid == me:
+            if pid == me or _is_ours(pid):  # the daemon itself keeps the node open to hear key actions
                 continue
             try:
                 for fd in os.listdir(fd_dir):

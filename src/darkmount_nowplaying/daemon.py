@@ -6,6 +6,7 @@ refreshed every `position_interval` seconds, and identical artwork is never uplo
 """
 import hashlib
 import logging
+import signal
 import threading
 import time
 
@@ -184,8 +185,9 @@ class NowPlaying:
                 and elapsed >= self.position_interval)
 
 
-def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True, with_actions=True):
-    from . import actions, keys
+def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True, with_actions=True,
+        with_lighting=True):
+    from . import actions, keys, lighting
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
     cfg = keys.load_config()
     if with_actions:  # keys bound to Media -> MicMute or Open Browser in IO Center
@@ -194,7 +196,16 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     log.info("watching MPRIS players")
     if with_keys:
         keys.start(kb, cfg)
+    frame = lighting.start(kb, cfg) if with_lighting else None
+    loop = GLib.MainLoop()
+
+    def quit_(*_):
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, quit_)
     try:
-        GLib.MainLoop().run()
-    except KeyboardInterrupt:
-        pass
+        loop.run()
+    finally:
+        if frame:
+            frame.stop()  # never leave the lamps in host mode

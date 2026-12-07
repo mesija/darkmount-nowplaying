@@ -21,7 +21,7 @@ over hidraw.
 - Picks the playing player; falls back to the last active one when everything is paused.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
-- Optional: status icons on the eight numpad display keys (see below).
+- Optional: status icons on the eight numpad display keys, and alerts on the light frame (see below).
 - Makes keys bound to **Media → MicMute** work on Linux, and opens URLs from your config on key press (see below).
 
 ## Requirements
@@ -83,6 +83,24 @@ Keys are redrawn only when their state changes, at most 30 times an hour per key
 is kept in `~/.cache/darkmount-nowplaying/keys.json`, so restarts do not rewrite them (see *Flash wear*).
 Run with `--no-keys` to leave the keys alone, or `darkmount-nowplaying keys` to drive only the keys.
 
+## Frame alerts (optional)
+
+The keyboard also has a standard HID **LampArray** interface (the one Windows Dynamic Lighting uses), which
+allows real-time lighting without writing to flash. With `[frame] alerts = true` in `config.toml` the daemon
+lights the frame around the keyboard and numpad while something needs attention:
+
+| Alert | Frame |
+|---|---|
+| no power | solid red |
+| server problem or no connection | red pulse |
+| power cut scheduled within 15 minutes | orange pulse |
+
+The data comes from the same `[smart] url` as the `power` and `server` keys. While no alert is active the
+lighting belongs to the keyboard as usual. LampArray has no partial control, so during an alert the keys are
+filled with your profile's colour (read from the keyboard); animated effects pause until the alert is over.
+The lighting is handed back when the daemon stops, and left alone while IO Center Web is open.
+`--no-lighting` turns this off.
+
 ## MicMute keys and opening URLs
 
 A key bound to **Media → MicMute** in IO Center sends no key code to the computer: the keyboard only
@@ -107,7 +125,7 @@ hears of it.
 ## Commands
 
 ```sh
-darkmount-nowplaying run [--no-artwork] [--no-keys] [--no-actions] [--position-interval 10]   # the daemon (default)
+darkmount-nowplaying run [--no-artwork] [--no-keys] [--no-actions] [--no-lighting] [--position-interval 10]   # the daemon (default)
 darkmount-nowplaying keys                 # only the numpad display keys
 darkmount-nowplaying probe                # read-only dump of what the dock reports
 darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image cover.jpg

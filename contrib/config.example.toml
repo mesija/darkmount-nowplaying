@@ -23,3 +23,8 @@ lon = 25.594
 [open]
 # 1 = "https://example.org"
 # 2 = "~/Documents"
+
+# Light the frame around the keyboard while something needs attention (needs [smart] url):
+# no power = solid red, server problem = red pulse, power cut within 15 min = orange pulse.
+[frame]
+alerts = false
