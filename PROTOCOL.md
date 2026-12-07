@@ -1,4 +1,4 @@
-# be quiet! Dark Mount — media dock protocol notes
+# be quiet! Dark Mount — protocol notes
 
 What is documented here was worked out for interoperability on Linux: from the public
 IO Center web app (`https://iocenter.bequiet.com/`, plain JavaScript), from the Windows IO Center 1.4.1
@@ -8,6 +8,9 @@ IO Center web app (`https://iocenter.bequiet.com/`, plain JavaScript), from the 
 The general frame format was first documented by
 [darkmount-linux-oss](https://github.com/RJCogburn/darkmount-linux-oss); the media dock parts
 (`SetPlaybackInfo`, `SetImage` artwork slot) are new here.
+
+Practical findings (what works, what does not, Linux specifics, flash wear) are collected in
+[NOTES.md](NOTES.md).
 
 ## Transport
 
@@ -55,6 +58,10 @@ request ID / feature / command do not match the pending request.
 | GetSupportedFeatures | 4 | | count u8, then (feature u8, version u8) pairs |
 | GetQLinkVersion | 5 | | 4 bytes |
 | GetActiveSessionInfo | 6 | (works with session 0) | session id u8, timeout u8, client type u8 |
+
+Client types: 0 Unspecified, 1 QControl (desktop app), 2 Web. Session states: 0 Inactive, 1 Active.
+ROOT notifications: SessionStateChanged 1, ActiveSessionChanged 2, StateChangeRequested 3,
+StateChangeDecision 4.
 
 Opening a short session for each operation and closing it afterwards works well and does not need
 keep-alives. Every OpenSession/CloseSession is announced to other connected clients, and IO Center Web
@@ -184,6 +191,75 @@ colour the host gave them (not the profile's), so a host that only wants to chan
 the keys itself. The profile is readable over QLink: LIGHTINGS (16) `GetLayerConfig` (5) with layer 0
 returns `effect u8 (0 Static … 6 Off), direction u8, brightness u8 (%), speed u8, colour mode u8
 (0 single, 1 dual, 2 gradient, 3 oriented gradient)`, then the colours (single: RGB at bytes 5–7).
+
+## Feature IDs
+
+| ID | Feature | | ID | Feature |
+|---|---|---|---|---|
+| 1 | ROOT | | 16 | LIGHTINGS |
+| 2 | DFU | | 17 | BINDINGS |
+| 3 | DEVICE_INFO | | 18 | MACROS |
+| 4 | STORAGE | | 32 | NUMPAD_MODULE |
+| 5 | HUB | | 33 | MEDIA_DOCK_MODULE |
+| 6 | USB_DEVICE (GetPollingRate / SetPollingRate) | | 48 | SENSORS |
+| 7 | KEYBOARD | | 49 | CONTROLS |
+| 8 | MOUSE | | 50 | ARGB_DEVICE |
+| 9 | BATTERY | | 51 | DISPLAY_UNIT |
+| 10 | PAIRING | | 52 | KEY_VALUE_STORAGE |
+| | | | 53 / 64 | ONE_CORD_DEVICE / STANDALONE_DISPLAY |
+
+This is the enum shared by all be quiet! devices in IO Center; `GetSupportedFeatures` lists the ones a
+device really has. Notification of feature F, number N, is a frame with feature F and command N whose
+request ID does not belong to a pending request. DEVICE_INFO sends DeviceInfoChanged 1.
+
+## Keyboard commands (feature 7, KEYBOARD)
+
+GetLayout 1, GetConfig 2, SetConfig 3, GetState 4, SetState 5, GetSnapTapConfig 6, SetSnapTapConfig 7.
+Notifications: ConfigChanged 1, StateChanged 2 (data[1] = state byte), SnapTapConfigChanged 3.
+
+`SetConfig` takes one byte, IO Center's `keyConfig` bitmask of shortcuts to disable (most likely while
+game mode is on; not tested): SHIFT_TAB 1, ALT_F4 2, Win 4, ALT_TAB 8, CAPS_LOCK 16.
+
+## Lighting commands (feature 16, LIGHTINGS)
+
+GetLightingMode 1, SetLightingMode 2, GetLayersLayout 3, SetLayersLayout 4, GetLayerConfig 5,
+SetLayerConfig 6, GetLayerMask 7, SetLayerMask 8, GetLayerName 9, SetLayerName 10, GetPlaybackState 11,
+SetPlaybackState 12, PerformRealtimeUpdates 13, GetGlobalLayers 14, GetCalibration 15, SetCalibration 16.
+
+Lighting modes: 0 Off, 1 General, 2 Custom, 3 Realtime. IO Center Web resets any mode above 1 to General
+when it connects. Effects: 0 Static, 1 ColorWave, 2 Tornado, 3 Breathing, 4 Reactive, 5 Matrix, 6 Off,
+7 Ripple. Colour modes: 0 single, 1 dual, 2 gradient (byte 5 = stop count, then RGB + position per stop),
+3 oriented gradient (byte 8 = stop count). `PerformRealtimeUpdates` is called without data by the web app;
+its payload was not worked out because LampArray (below) does the same job with a documented protocol.
+`SetLayerConfig` is stored on the keyboard: do not use it for animations.
+
+## Macros (feature 18, MACROS)
+
+GetMacros 1, SetMacros 2, GetMacroConfig 3, SetMacroConfig 4, GetMacroEvents 5, SetMacroEvents 6,
+GetMacroName 7, SetMacroName 8, StartRecording 9, StopRecording 10, AbortPlayback 11.
+Notifications: MacrosChanged 1, MacroConfigChanged 2, MacroEventsChanged 3, MacroNameChanged 4,
+InputEvent 5 (key events while recording). Not used by this project.
+
+## Key indices
+
+Used by bindings, ActionFired notifications and as LampArray input bindings:
+
+| | |
+|---|---|
+| 1–14 | `` ` `` 1 2 3 4 5 6 7 8 9 0 - = Backspace |
+| 15–28 | Tab Q W E R T Y U I O P [ ] \ |
+| 29–41 | CapsLock A S D F G H J K L ; ' Enter |
+| 42–53 | LShift Z X C V B N M , . / RShift |
+| 54–59 | LCtrl Fn LAlt Space RAlt RCtrl |
+| 60–69 | Insert Delete Left Home End Up Down PageUp PageDown Right |
+| 70–86 | numpad: NumLock 7 4 1 / 8 5 2 0 * 9 6 3 . - + Enter |
+| 87–99 | Esc F1–F12 |
+| 100–105 | PrintScreen ScrollLock Pause LWin Menu ISO-key |
+| 106–108 | (not keys; LampArray uses 106–201 for the light frame) |
+| 109–116 | numpad display keys B1–B8 (top row left to right, then bottom row) |
+| 117–120 | dock: Mute, PlayPause, PreviousTrack, NextTrack |
+
+(The media dock's own buttons use a second table, `KEY_ID2_*`, in bindings.)
 
 ## Tools
 

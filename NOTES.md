@@ -1,0 +1,100 @@
+# Notes and findings
+
+What was learned while building this project, beyond the byte layouts in [PROTOCOL.md](PROTOCOL.md):
+what works, what does not, and why. Tested on a Dark Mount (`373f:0001`, QLink `01 00 00 01`) with the
+numpad module on the right and the media dock attached, on Linux (KDE Plasma 5.27, X11, PipeWire).
+
+## Where the information came from
+
+- **IO Center Web** (`https://iocenter.bequiet.com/`) is a plain JavaScript single-page app using WebHID.
+  Its bundle contains every enum (features, commands, statuses, key indices, effects) and the packet
+  builders/parsers, readable after pretty-printing. Search for `createTransmitPacket(this.SessionId,P.…`
+  to find how a command's data is built, and `parseIncomingPacket` for the response.
+- **IO Center for Windows 1.4.1** was only needed for `SetPlaybackInfo`, which the web app never sends
+  (it cannot see what the system plays). The installer is Inno Setup 6.3: innoextract 1.9 cannot unpack
+  it, the git master can. The command was found by disassembling the .NET-free native exe with capstone
+  around the cross-references of the media dock strings.
+- **The keyboard itself**: notifications arrive on the vendor hidraw node, so listening while pressing
+  keys shows what a binding really does.
+
+## Sessions and IO Center Web
+
+- One short session per operation (open, run, close) works and needs no keep-alives.
+- The keyboard announces every OpenSession/CloseSession to other clients, and IO Center Web reacts to each
+  one; a daemon that updates the dock every few seconds makes the web app sluggish. The daemon therefore
+  pauses while another process has the hidraw node open (Chrome keeps it open while IO Center Web is
+  connected) and resends everything afterwards.
+- `GetActiveSessionInfo` is useless for detecting IO Center: the keyboard keeps reporting the last web
+  session as active after the tab is closed.
+- Notifications (key actions, state changes) arrive on every open descriptor of the hidraw node, without a
+  session. Several processes may have the node open at once.
+
+## Media dock
+
+- The font is Windows-1252: UTF-8 shows as mojibake, Cyrillic has to be transliterated.
+- The dock does not advance the progress bar itself; the host resends the position.
+- The artwork slot is 70×70 RGB565; a bigger image there is drawn as garbage.
+- Everything sent to the dock survives unplugging, and `SetPlaybackInfo` takes ≈5 ms (up to ≈45 ms)
+  against ≈0.75 ms for a read: it is almost certainly written to flash. Hence the position is refreshed
+  only every 10 s, and identical artwork is never re-uploaded.
+
+## Numpad display keys
+
+- 120×120 JPEG, rotated 90° clockwise before encoding; ≈0.6 s per key; stored in flash.
+- Good for states that change a few times an hour (power, weather, server, microphone), not for graphs.
+  The daemon redraws a key only when its state changes, with a per-source minimum interval, at most 30
+  times an hour per key, and remembers what it drew across restarts.
+- The bottom edge of a key is hard to see from a normal viewing angle: keep important text high.
+
+## Key bindings
+
+- A binding's action is either carried out by the keyboard or left to software. The keyboard sends HID
+  codes for ordinary keys, volume and media keys, and opens the browser itself for **Open Browser**
+  (no notification at all).
+- **Media → MicMute** and **Media → Volume Mixer** send no HID code: the keyboard only broadcasts
+  `BINDINGS / ActionFired` (`key u16, ?, type, action`). On Windows IO Center acts on it; on Linux nothing
+  happens unless a program listens. This makes such a binding a free "software key": the daemon toggles
+  the microphone for MicMute and opens configured URLs for keys bound to Volume Mixer.
+
+## Lighting
+
+- QLink lighting (`SetLayerConfig`) is persistent configuration: fine to read (the daemon reads the profile
+  colour), wrong for anything that changes often.
+- The **HID LampArray** interface (USB interface 3, usage page 0x59) is the real-time path: standard,
+  documented in the HID Usage Tables, no flash writes, at most one update per 33 ms. 201 lamps: input
+  bindings 1–105 are keys (the same indices as bindings), 106–201 the light frame around keyboard and
+  numpad. Lamp positions are a coarse grid rather than real geometry.
+- `AutonomousMode = 0` takes **all** lamps; there is no partial control. Lamps the host did not set keep
+  the host's last colour (not the profile's), so to change only the frame the host fills the keys with the
+  profile colour itself. `AutonomousMode = 1` restores the profile immediately; nothing is stored.
+- Because of that the daemon takes the lamps only while it shows something (frame alert, volume bar, game
+  layout) and hands them back afterwards and on exit (SIGTERM/SIGINT).
+- On Windows the same interface is what Windows 11 Dynamic Lighting uses; very few games drive it.
+
+## Game mode
+
+- `KEYBOARD GetState/SetState` bit 0 is game mode (the same as Fn + Pause), bit 1 Snap Tap. The daemon sets
+  bit 0 while a game is focused, after the focus has been stable for 2 s, and restores the previous state.
+- Steam games, Proton included, can be recognised from `SteamAppId`/`SteamGameId` in the environment of the
+  window's process (`_NET_WM_PID`); the Steam client itself does not have it.
+
+## Linux specifics
+
+- udev: all `ATTRS{}` keys of one rule must match the **same** parent device, so `bInterfaceNumber`
+  (interface) and `idVendor` (USB device) cannot be combined. The rule matches the device path instead
+  (`*:1.[23]/0003:373F:0001.*`), granting access to interfaces 2 (QLink) and 3 (LampArray) only. Granting
+  all hidraw nodes of the keyboard would let any user program read keystrokes from interfaces 0 and 1.
+- `udevadm trigger` after installing a rule may not re-apply permissions to an existing node; trigger that
+  node with `--action=add` or re-plug the keyboard.
+- hidraw writes are `0x00` + 64 bytes (no report IDs on the vendor interface); LampArray uses feature
+  reports through `HIDIOCSFEATURE` / `HIDIOCGFEATURE`.
+- The daemon needs PyGObject from the system, hence `pipx install --system-site-packages`.
+- Volume and microphone come from `pactl` (`subscribe` for change events), which works with PipeWire.
+- The active window is read with `xprop -spy` (X11 only). On Wayland a KWin script would be needed.
+
+## Ideas not done yet
+
+- Track progress or album colour on the light frame; CPU load or temperature bar.
+- Game data on the lighting (e.g. CS2 Game State Integration: health, ammo, bomb).
+- The lighting mode `Realtime` (3) with `PerformRealtimeUpdates` over QLink, an alternative to LampArray.
+- Profiles: switching (`Profile` binding type) and the profile name on the dock (`SetProfileInfo`).

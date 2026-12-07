@@ -8,7 +8,7 @@
 служба стежить за будь-яким [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)-плеєром
 (Spotify, браузери, VLC, Rhythmbox тощо) і передає дані клавіатурі напряму через hidraw.
 
-[English](README.md) · [Опис протоколу (англ.)](PROTOCOL.md)
+[English](README.md) · [Опис протоколу (англ.)](PROTOCOL.md) · [Знахідки (англ.)](NOTES.md)
 
 > Неофіційний проєкт, не пов'язаний з be quiet!. Використовуєте на власний ризик.
 

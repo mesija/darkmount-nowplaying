@@ -9,7 +9,7 @@ playing. This small daemon follows any [MPRIS](https://specifications.freedeskto
 player (Spotify, browsers, VLC, mpv with mpris plugin, Rhythmbox, …) and talks to the keyboard directly
 over hidraw.
 
-[Українською](README.uk.md) · [Protocol notes](PROTOCOL.md)
+[Українською](README.uk.md) · [Protocol notes](PROTOCOL.md) · [Findings](NOTES.md)
 
 > Unofficial project, not affiliated with or endorsed by be quiet!. Use at your own risk.
 
