@@ -92,9 +92,23 @@ numpad module on the right and the media dock attached, on Linux (KDE Plasma 5.2
 - Volume and microphone come from `pactl` (`subscribe` for change events), which works with PipeWire.
 - The active window is read with `xprop -spy` (X11 only). On Wayland a KWin script would be needed.
 
+## Media dock menu: CUSTOM
+
+The dock's own menu has CLOCK, ILLUMINATION, BRIGHTNESS, PROFILE, MEDIA and CUSTOM; CUSTOM is an ON/OFF
+switch ("CUSTOM MODE"). Toggling it changes none of the readable settings (keyboard config and state,
+lighting mode and layers, bindings config, macro config, dock config and profile were compared in both
+positions). In IO Center for Windows `customModeData` sits with the lighting properties, the firmware has
+a lighting mode `Custom` (2), and IO Center Web says multi-layer "custom lighting with up to 7 layers" is
+a desktop-app feature. Most likely CUSTOM switches to those custom lighting layers, which only the Windows
+app uploads; with none on the keyboard (`GetLayersLayout` returns `00`) the switch has no visible effect.
+
 ## Ideas not done yet
 
 - Track progress or album colour on the light frame; CPU load or temperature bar.
 - Game data on the lighting (e.g. CS2 Game State Integration: health, ammo, bomb).
 - The lighting mode `Realtime` (3) with `PerformRealtimeUpdates` over QLink, an alternative to LampArray.
 - Profiles: switching (`Profile` binding type) and the profile name on the dock (`SetProfileInfo`).
+- Custom lighting layers from Linux (`SetLayersLayout` / `SetLayerConfig` / `SetLayerMask`): a stored
+  per-key colour layout that works without the daemon and on any computer, switched with CUSTOM on the
+  dock. The data formats are not in the web app (it never sends them) and would have to be taken from the
+  Windows app; every write goes to flash.
