@@ -16,3 +16,10 @@ url = ""
 [weather]
 lat = 49.553
 lon = 25.594
+
+# Open a URL (or a file/folder) when a key is pressed. In IO Center, bind the key to
+# Media -> Volume Mixer: the keyboard then only tells us that the key was pressed.
+# (Do not use Open Browser: the keyboard carries that out itself and we never hear of it.)
+[open]
+# 1 = "https://example.org"
+# 2 = "~/Documents"

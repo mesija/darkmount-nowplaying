@@ -22,7 +22,7 @@ over hidraw.
 - Cyrillic is transliterated, because the dock font only covers Windows-1252.
 - Steps aside while IO Center Web has the keyboard open, and catches up when it is closed.
 - Optional: status icons on the eight numpad display keys (see below).
-- Makes keys bound to **Media → MicMute** in IO Center work on Linux (see below).
+- Makes keys bound to **Media → MicMute** work on Linux, and opens URLs from your config on key press (see below).
 
 ## Requirements
 
@@ -83,13 +83,26 @@ Keys are redrawn only when their state changes, at most 30 times an hour per key
 is kept in `~/.cache/darkmount-nowplaying/keys.json`, so restarts do not rewrite them (see *Flash wear*).
 Run with `--no-keys` to leave the keys alone, or `darkmount-nowplaying keys` to drive only the keys.
 
-## MicMute keys
+## MicMute keys and opening URLs
 
 A key bound to **Media → MicMute** in IO Center sends no key code to the computer: the keyboard only
 broadcasts a notification on its vendor interface, and IO Center for Windows mutes the microphone itself.
 The daemon listens for these notifications (without opening a session, so IO Center Web is not disturbed)
 and toggles the default source with `pactl set-source-mute @DEFAULT_SOURCE@ toggle`. It works with or
 without the numpad display keys; run with `--no-actions` to turn it off.
+
+To open a URL with a key, bind it to **Media → Volume Mixer** in IO Center — an action the keyboard
+leaves to the software, so it only sends the notification — and put the URL in the `[open]` table of
+`config.toml` (slots 1–8 as in `[keys]`; a file or folder path works too). The daemon opens it with
+`xdg-open`. Do not use *Open Browser* for this: the keyboard carries that out by itself and the daemon never
+hears of it.
+
+
+```toml
+[open]
+1 = "https://example.org/dashboard"
+2 = "~/Documents"
+```
 
 ## Commands
 

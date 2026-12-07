@@ -1,5 +1,10 @@
 """Carry out key actions that IO Center performs in software on Windows.
 
+- Media -> MicMute: toggle the default PipeWire/PulseAudio source.
+- Any other software-only action (e.g. Media -> Volume Mixer) on a key listed in the [open] table of
+  config.toml: open the URL/path given there. (Open Browser itself is carried out by the keyboard and
+  sends no notification.)
+
 A key bound to Media -> MicMute does not send a key code to the computer: the keyboard only broadcasts a
 BINDINGS / ActionFired notification on its vendor interface, and IO Center for Windows mutes the
 microphone itself. These notifications arrive without opening a session, so listening on our own file
@@ -36,9 +41,34 @@ def toggle_mic():
     subprocess.run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"], check=False, timeout=5)
 
 
+def open_target(target):
+    """Open a URL, file or folder with the desktop's default application, detached from us."""
+    subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def open_targets_from_config(cfg):
+    """{key id: target} from the [open] table: slot "1".."8" (or a raw key id) -> URL/path."""
+    from .keys import KEY_IDS
+    out = {}
+    for slot, target in (cfg.get("open") or {}).items():
+        try:
+            n = int(slot)
+        except ValueError:
+            log.warning("[open] %r: slot must be 1-8", slot)
+            continue
+        key = KEY_IDS[n - 1] if 1 <= n <= len(KEY_IDS) else n
+        if isinstance(target, str) and target.strip():
+            out[key] = os.path.expanduser(target.strip())
+    return out
+
+
 class ActionListener:
-    def __init__(self, path=None):
+    def __init__(self, path=None, open_targets=None):
         self.path = path
+        self.open_targets = open_targets or {}
+        if self.open_targets:
+            log.info("open on key press: %s", ", ".join(str(k) for k in sorted(self.open_targets)))
         threading.Thread(target=self._loop, daemon=True, name="actions").start()
 
     def _loop(self):
@@ -65,6 +95,10 @@ class ActionListener:
         if not action:
             return
         key, kind, act = action
-        if kind == TYPE_MEDIA and act == MEDIA_MIC_MUTE:
+        log.debug("key %d: action type %d/%d", key, kind, act)
+        if key in self.open_targets:  # any software-only action (e.g. Media -> Volume Mixer)
+            log.info("key %d: open", key)  # the target may hold secrets: not logged
+            open_target(self.open_targets[key])
+        elif kind == TYPE_MEDIA and act == MEDIA_MIC_MUTE:
             log.info("key %d: MicMute", key)
             toggle_mic()

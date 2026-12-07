@@ -148,6 +148,10 @@ Function types: 0 Default, 1 StandardKey, 2 Media, 3 Mouse, 4 OpenFolder, 5 Open
 Media actions: 1 IncreaseVolume, 2 DecreaseVolume, 3 Mute, 4 MicMute, 5 NextTrack, 6 PrevTrack,
 7 PlayPause, 8 Stop, 9 LaunchVolume, 10 SpecificSound.
 
+Not every binding is announced. Media → MicMute and Media → Volume Mixer (LaunchVolume), which IO Center
+for Windows carries out in software, are. Open Browser is carried out by the keyboard itself (the URL is
+stored on it, `SetBinding` data: `len u8` + ASCII string) and produces no notification.
+
 MicMute sends no HID key code at all (the microphone state does not change on Linux), so the host has to
 act on this notification. Other commands of the feature: GetBindings 1, SetBinding 2, ClearBinding 3,
 GetConfig 4, SetConfig 5, GetBinding 6; notifications BindingChanged 1, ConfigChanged 3.

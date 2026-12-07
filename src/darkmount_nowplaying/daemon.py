@@ -187,12 +187,13 @@ class NowPlaying:
 def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_keys=True, with_actions=True):
     from . import actions, keys
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
-    if with_actions:
-        actions.ActionListener()  # e.g. keys bound to Media -> MicMute in IO Center
+    cfg = keys.load_config()
+    if with_actions:  # keys bound to Media -> MicMute or Open Browser in IO Center
+        actions.ActionListener(open_targets=actions.open_targets_from_config(cfg))
     NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
     log.info("watching MPRIS players")
     if with_keys:
-        keys.start(kb, keys.load_config())
+        keys.start(kb, cfg)
     try:
         GLib.MainLoop().run()
     except KeyboardInterrupt:
