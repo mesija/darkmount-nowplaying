@@ -1,2 +1,4 @@
-# be quiet! Dark Mount: let the logged-in user access the vendor HID interface.
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373f", ATTRS{idProduct}=="0001", MODE="0660", TAG+="uaccess"
+# be quiet! Dark Mount: let the logged-in user access only the vendor (QLink, USB interface 2) and
+# LampArray (interface 3) HID interfaces. The keyboard/mouse interfaces stay root-only, so programs
+# cannot read keystrokes through hidraw.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", DEVPATH=="*:1.[23]/0003:373F:0001.*", MODE="0660", TAG+="uaccess"
