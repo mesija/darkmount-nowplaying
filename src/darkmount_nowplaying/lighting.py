@@ -67,6 +67,9 @@ def find_lamparray():
     return None
 
 
+_LAMP_TABLES = {}  # device node -> (lamp count, min update interval, input binding per lamp)
+
+
 class LampArray:
     def __init__(self, path=None):
         path = path or find_lamparray()
@@ -74,19 +77,25 @@ class LampArray:
             raise protocol.QLinkError("LampArray interface not found (is the udev rule installed?)")
         self.fd = os.open(path, os.O_RDWR)
         try:
-            attrs = self._get(REPORT_ATTRIBUTES, 22)
-            self.count, = struct.unpack_from("<H", attrs, 1)
-            self.min_interval = struct.unpack_from("<I", attrs, 19)[0] / 1e6
-            self.bindings = []
-            for lamp in range(self.count):
-                self._set(struct.pack("<BH", REPORT_LAMP_REQUEST, lamp))
-                self.bindings.append(self._get(REPORT_LAMP_RESPONSE, 27)[27])
+            if path not in _LAMP_TABLES:  # reading 201 lamps takes ~1.7 s: do it once per device node
+                _LAMP_TABLES[path] = self._read_table()
+            self.count, self.min_interval, self.bindings = _LAMP_TABLES[path]
         except OSError:
             os.close(self.fd)
             raise
         self.frame = [i for i, b in enumerate(self.bindings) if b >= FRAME_FIRST_BINDING]
         self.by_binding = {b: i for i, b in enumerate(self.bindings)}
         self.fkeys = [self.by_binding[b] for b in F_KEY_BINDINGS if b in self.by_binding]
+
+    def _read_table(self):
+        attrs = self._get(REPORT_ATTRIBUTES, 22)
+        count, = struct.unpack_from("<H", attrs, 1)
+        min_interval = struct.unpack_from("<I", attrs, 19)[0] / 1e6
+        bindings = []
+        for lamp in range(count):
+            self._set(struct.pack("<BH", REPORT_LAMP_REQUEST, lamp))
+            bindings.append(self._get(REPORT_LAMP_RESPONSE, 27)[27])
+        return count, min_interval, bindings
 
     def _get(self, report, size):
         buf = bytearray([report]) + bytearray(size)
@@ -243,6 +252,10 @@ class Lights:
                 self.busy = True
 
     def _loop(self):
+        try:  # read the lamp table now, so the first volume change is shown at once
+            LampArray().close()
+        except OSError as e:
+            log.debug("lights: %s", e)
         while True:
             now = time.monotonic()
             animated = False

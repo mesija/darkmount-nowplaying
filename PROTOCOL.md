@@ -226,12 +226,32 @@ GetLightingMode 1, SetLightingMode 2, GetLayersLayout 3, SetLayersLayout 4, GetL
 SetLayerConfig 6, GetLayerMask 7, SetLayerMask 8, GetLayerName 9, SetLayerName 10, GetPlaybackState 11,
 SetPlaybackState 12, PerformRealtimeUpdates 13, GetGlobalLayers 14, GetCalibration 15, SetCalibration 16.
 
-Lighting modes: 0 Off, 1 General, 2 Custom, 3 Realtime. IO Center Web resets any mode above 1 to General
+Lighting modes (web app's names): 0 Off, 1 General, 2 Custom, 3 Realtime; see below for what 3 really is.
+IO Center Web resets any mode above 1 to General
 when it connects. Effects: 0 Static, 1 ColorWave, 2 Tornado, 3 Breathing, 4 Reactive, 5 Matrix, 6 Off,
 7 Ripple. Colour modes: 0 single, 1 dual, 2 gradient (byte 5 = stop count, then RGB + position per stop),
 3 oriented gradient (byte 8 = stop count). `PerformRealtimeUpdates` is called without data by the web app;
 its payload was not worked out because LampArray (below) does the same job with a documented protocol.
 `SetLayerConfig` is stored on the keyboard: do not use it for animations.
+
+### Custom lighting layers (from IO Center for Windows, not tested)
+
+IO Center Web never writes these; the formats below come from disassembling IO Center for Windows 1.4.1 and
+have **not** been tried on the keyboard. All fields are u8 (u16 little-endian where noted); every Set command
+is stored in flash.
+
+| Command | Data |
+|---|---|
+| SetLayersLayout 4 | `count`, then `count` layer IDs (1, 2, 3…) in stacking order; `00` = no custom layers |
+| SetLayerConfig 6 | `layerId`, `effect`, `direction`, `brightness` (%), `speed`, `colourMode`, colours (as for layer 0), for Ripple 3 more bytes |
+| SetLayerMask 8 | `layerId`, `maskLen`, mask: one bit per key index (bit *n* = key *n*, LSB first, about 15 bytes for 105 keys) |
+| SetLayerName 10 | `layerId`, `len`, UTF-8 name |
+| GetLayersLayout 3 / GetLayerConfig 5 / GetLayerMask 7 / GetLayerName 9 | `layerId` (none for 3); reply as the Set data |
+
+The Windows app uploads the layout first, then for each layer config → name → mask, and activates the
+layers with `SetLightingMode` **3**: on the wire 3 is the mode the web app's enum calls `Realtime`, while the
+Windows app calls it `Custom` and never sends 2. Layer 0 is the general (profile) layer; `GetLayerMask(0)`
+answers INVALID_PARAMETER. On a keyboard that never met the Windows app: layout `00`, mode 1.
 
 ## Macros (feature 18, MACROS)
 

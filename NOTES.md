@@ -70,6 +70,8 @@ numpad module on the right and the media dock attached, on Linux (KDE Plasma 5.2
 - Because of that the daemon takes the lamps only while it shows something (frame alert, volume bar, game
   layout) and hands them back afterwards and on exit (SIGTERM/SIGINT).
 - On Windows the same interface is what Windows 11 Dynamic Lighting uses; very few games drive it.
+- Reading the lamp table (one request/response per lamp) takes about 1.7 s for 201 lamps. The daemon reads
+  it once at start-up and keeps it, so taking the lamps for a volume change costs about 50 ms.
 
 ## Game mode
 
@@ -102,6 +104,14 @@ a lighting mode `Custom` (2), and IO Center Web says multi-layer "custom lightin
 a desktop-app feature. Most likely CUSTOM switches to those custom lighting layers, which only the Windows
 app uploads; with none on the keyboard (`GetLayersLayout` returns `00`) the switch has no visible effect.
 
+The Windows app (1.4.1, disassembled; not tested on the keyboard) uploads custom layers with
+`SetLayersLayout` → per layer `SetLayerConfig` → `SetLayerName` → `SetLayerMask` (a bitmask of key indices)
+and switches them on with `SetLightingMode(3)`, the value the web app names `Realtime`. It sends no other
+command tied to the dock or profiles, so CUSTOM on the dock most likely just selects mode 3. Formats are in
+[PROTOCOL.md](PROTOCOL.md#custom-lighting-layers-from-io-center-for-windows-not-tested). Two catches: every
+write goes to flash, and IO Center Web resets mode 3 to General when it connects (the layers themselves
+most likely stay).
+
 ## Ideas not done yet
 
 - Track progress or album colour on the light frame; CPU load or temperature bar.
@@ -110,5 +120,4 @@ app uploads; with none on the keyboard (`GetLayersLayout` returns `00`) the swit
 - Profiles: switching (`Profile` binding type) and the profile name on the dock (`SetProfileInfo`).
 - Custom lighting layers from Linux (`SetLayersLayout` / `SetLayerConfig` / `SetLayerMask`): a stored
   per-key colour layout that works without the daemon and on any computer, switched with CUSTOM on the
-  dock. The data formats are not in the web app (it never sends them) and would have to be taken from the
-  Windows app; every write goes to flash.
+  dock. Formats are known from the Windows app (see above) but untested; every write goes to flash.
