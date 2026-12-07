@@ -32,7 +32,7 @@ over hidraw.
 ## Install
 
 ```sh
-git clone https://github.com/<you>/darkmount-nowplaying.git
+git clone https://github.com/mesija/darkmount-nowplaying.git
 cd darkmount-nowplaying
 
 # 1. allow your user to access the keyboard (then unplug and re-plug it)

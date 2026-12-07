@@ -23,7 +23,7 @@
 
 ```sh
 sudo apt install python3-gi python3-pil pipx      # Debian/Ubuntu
-git clone https://github.com/<you>/darkmount-nowplaying.git
+git clone https://github.com/mesija/darkmount-nowplaying.git
 cd darkmount-nowplaying
 
 # 1. доступ до клавіатури без root (потім перепідключіть клавіатуру)
