@@ -1,13 +1,14 @@
 # darkmount-nowplaying
 
 Show the currently playing track — title, artist, progress bar and album art — on the media dock screen
-of the **be quiet! Dark Mount** keyboard on **Linux**, and optional status icons (power, weather,
-server, microphone) on the numpad display keys.
+of the **be quiet! Dark Mount** keyboard on **Linux** and **Windows**, and optional status icons (power,
+weather, server, microphone) on the numpad display keys.
 
-The official IO Center does this only on Windows: the web version cannot see what your system is
-playing. This small daemon follows any [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)
+The official IO Center does this only in its Windows app: the web version cannot see what your system is
+playing. On Linux this small daemon follows any [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)
 player (Spotify, browsers, VLC, mpv with mpris plugin, Rhythmbox, …) and talks to the keyboard directly
-over hidraw.
+over hidraw. On Windows it replaces the IO Center app (which can crash while reading the keyboard's
+configuration) and follows the media sessions Windows shows in its volume flyout; see [Windows](#windows).
 
 [Українською](README.uk.md) · [Protocol notes](PROTOCOL.md) · [Findings](NOTES.md)
 
@@ -60,6 +61,45 @@ Open the media (music) screen in the dock menu to see it. Logs: `journalctl --us
 
 Without installing: `PYTHONPATH=src python3 -m darkmount_nowplaying run`.
 
+## Windows
+
+> The Windows port has not been tested on the keyboard yet. Logs from a first run are welcome.
+
+The daemon runs as a background program of your user, started at logon. It is not a Windows service,
+because services cannot see what your session is playing. Quit IO Center for Windows and turn it off in
+*Settings → Apps → Startup*, because both programs would drive the keyboard at once. Use IO Center Web for
+settings: the daemon steps aside while it is open (see below).
+
+```powershell
+winget install Python.Python.3.13          # or from python.org; Python 3.10+
+git clone https://github.com/mesija/darkmount-nowplaying.git
+cd darkmount-nowplaying
+py -m pip install --user .
+py -m darkmount_nowplaying probe           # should print what the dock reports
+py -m darkmount_nowplaying autostart on    # start at every logon, without a window
+pyw -m darkmount_nowplaying run            # start it now, without a window
+```
+
+No driver or udev rule is needed. The config is `%APPDATA%\darkmount-nowplaying\config.toml`
+(`contrib\config.example.toml` is the template). The log is `%LOCALAPPDATA%\darkmount-nowplaying\daemon.log`.
+To watch it live, end `pythonw.exe` in Task Manager and run `py -m darkmount_nowplaying -v run` in a
+console. Only one copy runs at a time. `autostart off` removes the logon entry.
+
+| | Linux | Windows |
+|---|---|---|
+| Track | MPRIS players | Windows media sessions (Spotify, browsers, media players: whatever the volume flyout shows) |
+| Album art | `mpris:artUrl` | the session's thumbnail |
+| Microphone, volume | default PipeWire/PulseAudio source and sink | default recording and playback devices |
+| Game profile | X11: Steam (`SteamAppId`) or `WM_CLASS` | the foreground window: anything under `steamapps\common`, or an exe name / window class from `classes` (e.g. `"game.exe"`) |
+| Opening `[open]` targets | `xdg-open` | the default app (`os.startfile`) |
+| Stepping aside for IO Center | another process has the hidraw node open | a visible window whose title contains "IO Center" (in a browser, its tab must be the active one) |
+| Clearing the dock | on SIGTERM (logout, shutdown) | on logoff and shutdown (`WM_ENDSESSION`), Ctrl+C |
+
+Frame alerts, the volume bar and game keys use HID LampArray, which Windows *Dynamic Lighting* also
+drives. If they flicker or do not show, turn Dynamic Lighting off for the Dark Mount in *Settings →
+Personalization → Dynamic Lighting*. The numpad icons use Segoe UI unless DejaVu Sans is installed, so they
+look a little different from Linux.
+
 ## Numpad display keys (optional)
 
 The daemon can also draw status icons on the numpad display keys. Copy the example config and pick a source
@@ -107,7 +147,7 @@ With `[lighting] volume = true`, F1–F12 show the output volume as a white bar 
 The lighting is handed back when the daemon stops, and left alone while IO Center Web is open.
 `--no-lighting` turns all of this off.
 
-## Game profile (optional, X11)
+## Game profile (optional; X11 on Linux)
 
 With `[game] enabled = true`, while a game has the focus only the keys it uses are lit (in your profile's
 colour, the rest dimmed) and the keyboard's game mode is turned on; both are undone when you switch away or
@@ -146,6 +186,7 @@ darkmount-nowplaying keys                 # only the numpad display keys
 darkmount-nowplaying probe                # read-only dump of what the dock reports
 darkmount-nowplaying show "Title" "Artist" --position 30 --duration 60 --image cover.jpg
 darkmount-nowplaying clear                # empty, stopped track
+darkmount-nowplaying autostart on|off|status   # Windows: start at logon (py -m darkmount_nowplaying ...)
 ```
 
 `show` can put any text on the dock, e.g. from a script. If the daemon is running it will overwrite it on

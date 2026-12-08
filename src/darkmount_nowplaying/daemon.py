@@ -1,4 +1,5 @@
-"""Follow MPRIS players on the session bus and mirror the current track to the dock.
+"""Follow the system's media players (MPRIS on Linux, media sessions on Windows) and mirror the current
+track to the dock.
 
 The keyboard keeps playback info and artwork across power cycles, so it most likely writes them to
 flash. To limit wear, track/state changes and seeks are sent at once, but the progress position is only
@@ -6,22 +7,17 @@ refreshed every `position_interval` seconds, and identical artwork is never uplo
 """
 import hashlib
 import logging
-import signal
+import sys
 import threading
 import time
 
-from gi.repository import Gio, GLib
-
-from . import artwork, protocol
+from . import artwork, media, protocol
 from .text import to_dock_bytes
 
 log = logging.getLogger(__name__)
 
-MPRIS_PREFIX = "org.mpris.MediaPlayer2."
-MPRIS_PATH = "/org/mpris/MediaPlayer2"
-PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
-STATES = {"Stopped": protocol.STOPPED, "Playing": protocol.PLAYING, "Paused": protocol.PAUSED}
 TICK_SECONDS = 1
+DEBOUNCE_SECONDS = 0.15  # coalesce bursts of change events
 DEFAULT_POSITION_INTERVAL = 10
 SEEK_TOLERANCE = 3  # seconds of drift treated as a seek
 PAUSE_RECHECK_SECONDS = 5  # how often to check whether IO Center has gone away
@@ -32,118 +28,98 @@ class NowPlaying:
         self.kb = keyboard or protocol.Keyboard()
         self.show_artwork = show_artwork
         self.position_interval = position_interval
-        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.last_sent = None  # (payload, monotonic time) of the last successful SetPlaybackInfo
-        self.last_active = None  # bus name of the player that played most recently
-        self.pending = None
-        self.art_url = None
+        self.last_active = None  # id of the player that played most recently
+        self.art_key = None
         self.art_digest = None  # hash of the pixels last uploaded
         self.paused_until = 0.0  # while another client (IO Center) is connected
-        sub = self.bus.signal_subscribe
-        sub(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", MPRIS_PATH, PLAYER_IFACE,
-            Gio.DBusSignalFlags.NONE, self._on_signal)
-        sub(None, PLAYER_IFACE, "Seeked", MPRIS_PATH, None, Gio.DBusSignalFlags.NONE, self._on_signal)
-        sub("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
-            None, Gio.DBusSignalFlags.NONE, self._on_signal)
-        GLib.timeout_add_seconds(TICK_SECONDS, self._tick)
-        self._schedule()
+        self.wake = threading.Event()
+        self.stopped = threading.Event()
+        self.source = media.open_players(self.wake.set)
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="now-playing")
+        self.thread.start()
 
-    # -- D-Bus -------------------------------------------------------------
+    def _loop(self):
+        """Refresh shortly after a change event, and every TICK_SECONDS anyway (progress, IO Center)."""
+        next_tick = time.monotonic()
+        while not self.stopped.is_set():
+            if self.wake.wait(max(0.0, next_tick - time.monotonic())):
+                time.sleep(DEBOUNCE_SECONDS)
+                self.wake.clear()
+            else:
+                next_tick = time.monotonic() + TICK_SECONDS
+            if not self.stopped.is_set():
+                self._refresh()
 
-    def _on_signal(self, *_):
-        self._schedule()
-
-    def _schedule(self):
-        if self.pending is None:
-            self.pending = GLib.timeout_add(150, self._refresh)
-
-    def _tick(self):
-        self._refresh(periodic=True)
-        return True
-
-    def players(self):
-        names = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                   "ListNames", None, None, Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
-        found = []
-        for name in names:
-            if not name.startswith(MPRIS_PREFIX):
-                continue
-            try:
-                props = self.bus.call_sync(name, MPRIS_PATH, "org.freedesktop.DBus.Properties", "GetAll",
-                                           GLib.Variant("(s)", (PLAYER_IFACE,)), None,
-                                           Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
-            except GLib.Error:
-                continue
-            found.append((name, props))
-        return found
+    def stop(self):
+        self.stopped.set()
+        self.wake.set()
+        self.thread.join(5)
 
     def pick(self, players):
         """Prefer a playing player (sticking to the last one), then the last active, then any paused."""
-        playing = [p for p in players if p[1].get("PlaybackStatus") == "Playing"]
+        playing = [p for p in players if p.state == protocol.PLAYING]
         if playing:
             for p in playing:
-                if p[0] == self.last_active:
+                if p.id == self.last_active:
                     return p
-            self.last_active = playing[0][0]
+            self.last_active = playing[0].id
             return playing[0]
         for p in players:
-            if p[0] == self.last_active:
+            if p.id == self.last_active:
                 return p
-        paused = [p for p in players if p[1].get("PlaybackStatus") == "Paused"]
+        paused = [p for p in players if p.state == protocol.PAUSED]
         return paused[0] if paused else None
 
     # -- dock ----------------------------------------------------------------
 
-    def _update_art(self, url):
-        if not self.show_artwork or url == self.art_url:
+    def _update_art(self, key, loader=None):
+        """key identifies the cover ("" = none: the note icon); loader() returns its raw bytes."""
+        if not self.show_artwork or key == self.art_key:
             return
-        self.art_url = url
+        self.art_key = key
 
         def work():
             try:
                 try:
-                    raw = artwork.fetch(url) if url else None
+                    raw = loader() if key and loader else None
                 except Exception as e:
                     log.warning("artwork fetch failed: %s", e)
                     raw = None
-                pixels = artwork.render(raw)
-                if self.art_url != url:  # the track changed meanwhile
+                try:
+                    pixels = artwork.render(raw)
+                except Exception as e:  # not an image Pillow can read
+                    log.warning("artwork unreadable: %s", e)
+                    pixels = artwork.render(None)
+                if self.art_key != key:  # the track changed meanwhile
                     return
                 digest = hashlib.sha1(pixels).digest()
                 if digest == self.art_digest:  # same picture (e.g. same album): skip the flash write
-                    log.debug("artwork unchanged: %s", url)
+                    log.debug("artwork unchanged: %s", key)
                     return
                 self.kb.set_image(protocol.SLOT_ARTWORK, pixels, artwork.ART_SIZE, artwork.ART_SIZE)
                 self.art_digest = digest
-                log.info("artwork uploaded: %s", url or "(note icon)")
+                log.info("artwork uploaded: %s", key or "(note icon)")
             except Exception as e:
                 if not isinstance(e, protocol.OtherClientActive):
                     log.warning("artwork upload failed: %s", e)
-                if self.art_url == url:
-                    self.art_url = None  # retry on the next refresh
+                if self.art_key == key:
+                    self.art_key = None  # retry on the next refresh
         threading.Thread(target=work, daemon=True).start()
 
-    def _refresh(self, periodic=False):
-        if not periodic:
-            self.pending = None
+    def _refresh(self):
         if time.monotonic() < self.paused_until:
-            return False
+            return
         try:
-            chosen = self.pick(self.players())
+            chosen = self.pick(self.source.players())
             if chosen is None:  # no player left: empty track and the note icon
                 payload = protocol.build_playback_info(protocol.STOPPED, 0, 0)
                 self._update_art("")
             else:
-                props = chosen[1]
-                md = props.get("Metadata") or {}
-                artist = md.get("xesam:artist") or []
-                artist = ", ".join(artist) if isinstance(artist, list) else str(artist)
                 payload = protocol.build_playback_info(
-                    STATES.get(props.get("PlaybackStatus"), protocol.STOPPED),
-                    (props.get("Position") or 0) / 1e6,
-                    (md.get("mpris:length") or 0) / 1e6,
-                    to_dock_bytes(artist), to_dock_bytes(md.get("xesam:album")), to_dock_bytes(md.get("xesam:title")))
-                self._update_art(md.get("mpris:artUrl") or "")
+                    chosen.state, chosen.position, chosen.duration,
+                    to_dock_bytes(chosen.artist), to_dock_bytes(chosen.album), to_dock_bytes(chosen.title))
+                self._update_art(chosen.art_key, chosen.art_loader)
             now = time.monotonic()
             if self._should_send(payload, now):
                 self.kb.session(lambda call: call(protocol.MEDIA_DOCK, protocol.DOCK_SET_PLAYBACK_INFO, payload))
@@ -164,7 +140,6 @@ class NowPlaying:
         except Exception as e:  # keep the daemon alive (keyboard unplugged, player vanished, ...)
             log.warning("update failed: %s", e)
             self.last_sent = None
-        return False
 
     def clear(self):
         """Leave an empty, stopped track and the note icon on the dock (on exit), unless already there."""
@@ -207,14 +182,39 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     from . import actions, games, keys, lighting
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
     cfg = keys.load_config()
-    if with_actions:  # keys bound to Media -> MicMute or Open Browser in IO Center
+    if with_actions:  # keys bound to Media -> MicMute or Volume Mixer in IO Center
         actions.ActionListener(open_targets=actions.open_targets_from_config(cfg))
     now_playing = NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
-    log.info("watching MPRIS players")
     if with_keys:
         keys.start(kb, cfg)
     frame = lighting.start(kb, cfg) if with_lighting else None
     game = games.start(kb, cfg, frame)
+    done = threading.Lock()
+
+    def shutdown():
+        """Runs once: on SIGTERM/SIGINT, and on Windows also at logoff/shutdown."""
+        if not done.acquire(blocking=False):
+            return
+        now_playing.stop()
+        now_playing.clear()  # do not leave the last track on the dock after logout or shutdown
+        if game:
+            game.stop()  # restore the keyboard's game mode
+        if frame:
+            frame.stop()  # never leave the lamps in host mode
+        log.info("stopped")
+
+    if sys.platform == "win32":
+        from . import winsession
+        winsession.run_until_exit(shutdown)
+    else:
+        _glib_main_loop()
+        shutdown()
+
+
+def _glib_main_loop():
+    """Run GLib (it delivers the D-Bus signals) until SIGTERM/SIGINT."""
+    import signal
+    from gi.repository import GLib
     loop = GLib.MainLoop()
 
     def quit_(*_):
@@ -222,11 +222,4 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
         return GLib.SOURCE_REMOVE
     for sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, quit_)
-    try:
-        loop.run()
-    finally:
-        now_playing.clear()  # do not leave the last track on the dock after logout or shutdown
-        if game:
-            game.stop()  # restore the keyboard's game mode
-        if frame:
-            frame.stop()  # never leave the lamps in host mode
+    loop.run()

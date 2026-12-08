@@ -1,16 +1,20 @@
 """Game profile: while a game has the focus, light only the keys it uses and turn on the keyboard's game mode.
 
-The active window is followed with `xprop -spy` (X11). A window counts as a game when its process was
-started by Steam (SteamAppId in its environment; this covers Proton games too) or its WM_CLASS matches one
-of the configured classes.
+Linux (X11): the active window is followed with `xprop -spy`. A window counts as a game when its process
+was started by Steam (SteamAppId in its environment; this covers Proton games too) or its WM_CLASS matches
+one of the configured classes.
+
+Windows: the foreground window is polled. It counts as a game when its executable lies under a Steam
+library (`steamapps/common`) or its executable name (e.g. `game.exe`) or window class matches one of the
+configured classes.
 """
 import logging
+import ntpath
 import re
 import subprocess
+import sys
 import threading
 import time
-
-from . import protocol
 
 log = logging.getLogger(__name__)
 
@@ -70,14 +74,82 @@ def _steam_app(pid):
     return None
 
 
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+    _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+    def _exe_path(pid):
+        h = _k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(buf))
+            return buf.value if _k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+        finally:
+            _k32.CloseHandle(h)
+
+    def foreground_window():
+        """(window handle, executable path, window class, title) of the foreground window."""
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return None, "", "", ""
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        title = ctypes.create_unicode_buffer(256)
+        _user32.GetWindowTextW(hwnd, title, len(title))
+        cls = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, cls, len(cls))
+        return hwnd, _exe_path(pid.value), cls.value, title.value
+
+
 class GameWatcher:
     """Calls on_change(title or None) when a game gains or loses the focus."""
+
+    POLL = 0.5  # seconds, Windows
 
     def __init__(self, on_change, classes=()):
         self.on_change = on_change
         self.classes = [c.lower() for c in classes]
         self.current = None
-        threading.Thread(target=self._watch, daemon=True, name="games").start()
+        watch = self._watch_windows if sys.platform == "win32" else self._watch
+        threading.Thread(target=watch, daemon=True, name="games").start()
+
+    def is_game_windows(self, exe, cls, title):
+        name = ntpath.basename(exe).lower()
+        if name in self.classes or name.removesuffix(".exe") in self.classes or cls.lower() in self.classes:
+            return title or name
+        if "\\steamapps\\common\\" in exe.lower():
+            return title or name
+        return None
+
+    def _watch_windows(self):
+        last_hwnd = None
+        while True:
+            try:
+                hwnd, exe, cls, title = foreground_window()
+                if hwnd != last_hwnd:  # only look closer when the focus moves
+                    last_hwnd = hwnd
+                    game = self.is_game_windows(exe, cls, title) if hwnd else None
+                    if game != self.current:
+                        self.current = game
+                        self.on_change(game)
+            except Exception as e:
+                log.warning("game watcher: %s", e)
+            time.sleep(self.POLL)
 
     def is_game(self, wid):
         classes, pid, title = _window_info(wid)

@@ -1,12 +1,14 @@
 # darkmount-nowplaying
 
 Показує трек, що зараз грає, — назву, виконавця, смугу прогресу й обкладинку — на екрані Media Dock
-клавіатури **be quiet! Dark Mount** у **Linux**, а також (за бажанням) іконки стану на дисплейних
+клавіатури **be quiet! Dark Mount** у **Linux** і **Windows**, а також (за бажанням) іконки стану на дисплейних
 клавішах нампада (світло, погода, сервер, мікрофон), тривоги світловою рамкою, рівень гучності на F1–F12 та ігровий профіль.
 
-Офіційний IO Center робить це тільки на Windows: вебверсія не бачить, що грає в системі. Ця невелика
-служба стежить за будь-яким [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)-плеєром
-(Spotify, браузери, VLC, Rhythmbox тощо) і передає дані клавіатурі напряму через hidraw.
+Офіційний IO Center робить це тільки у програмі для Windows: вебверсія не бачить, що грає в системі.
+На Linux ця невелика служба стежить за будь-яким [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/)-плеєром
+(Spotify, браузери, VLC, Rhythmbox тощо) і передає дані клавіатурі напряму через hidraw. На Windows вона
+замінює програму IO Center (та може вилітати, коли читає конфігурацію з клавіатури) і стежить за
+медіасесіями, які Windows показує в панелі гучності; див. [Windows](#windows).
 
 [English](README.md) · [Опис протоколу (англ.)](PROTOCOL.md) · [Знахідки (англ.)](NOTES.md)
 
@@ -46,6 +48,46 @@ systemctl --user enable --now darkmount-nowplaying
 ```
 
 У меню Dock відкрийте екран музики (Media). Журнал: `journalctl --user -u darkmount-nowplaying -f`.
+
+## Windows
+
+> Версію для Windows ще не перевіряли на клавіатурі. Журнал першого запуску дуже знадобиться.
+
+Служба працює як фонова програма вашого користувача і запускається під час входу. Це не служба
+Windows: служби не бачать, що грає у вашій сесії. Закрийте програму IO Center для Windows і вимкніть її
+автозапуск у *Параметри → Програми → Автозавантаження*, бо інакше клавіатурою керуватимуть дві програми
+одночасно. Для налаштувань є IO Center Web: поки він відкритий, служба не втручається (див. нижче).
+
+```powershell
+winget install Python.Python.3.13          # або з python.org; Python 3.10+
+git clone https://github.com/mesija/darkmount-nowplaying.git
+cd darkmount-nowplaying
+py -m pip install --user .
+py -m darkmount_nowplaying probe           # має вивести, що повідомляє Dock
+py -m darkmount_nowplaying autostart on    # запуск під час кожного входу, без вікна
+pyw -m darkmount_nowplaying run            # запустити зараз, без вікна
+```
+
+Драйвер чи правило udev не потрібні. Конфіг лежить у `%APPDATA%\darkmount-nowplaying\config.toml`
+(шаблон — `contrib\config.example.toml`), журнал — у `%LOCALAPPDATA%\darkmount-nowplaying\daemon.log`.
+Щоб дивитися журнал наживо, завершіть `pythonw.exe` у диспетчері завдань і запустіть у консолі
+`py -m darkmount_nowplaying -v run`. Одночасно працює лише одна копія. `autostart off` прибирає запуск
+під час входу.
+
+| | Linux | Windows |
+|---|---|---|
+| Трек | MPRIS-плеєри | медіасесії Windows (Spotify, браузери, плеєри — усе, що видно в панелі гучності) |
+| Обкладинка | `mpris:artUrl` | мініатюра сесії |
+| Мікрофон, гучність | типові джерело й вихід PipeWire/PulseAudio | типові пристрої запису й відтворення |
+| Ігровий профіль | X11: Steam (`SteamAppId`) або `WM_CLASS` | активне вікно: усе з `steamapps\common` або назва exe / клас вікна з `classes` (наприклад, `"game.exe"`) |
+| Відкриття адрес з `[open]` | `xdg-open` | типова програма (`os.startfile`) |
+| Коли поступається IO Center | інший процес відкрив вузол hidraw | видно вікно, у заголовку якого є «IO Center» (у браузері ця вкладка має бути активною) |
+| Очищення Dock | на SIGTERM (вихід, вимкнення) | під час виходу із системи й вимкнення (`WM_ENDSESSION`), Ctrl+C |
+
+Тривоги на рамці, смуга гучності й ігрові клавіші працюють через HID LampArray, яким керує й
+*Динамічне освітлення* Windows. Якщо підсвітка мерехтить або не з'являється, вимкніть динамічне
+освітлення для Dark Mount у *Параметри → Персоналізація → Динамічне освітлення*. Іконки на клавішах
+нампада малюються шрифтом Segoe UI, якщо не встановлено DejaVu Sans, тому трохи відрізняються від Linux.
 
 ## Дисплейні клавіші нампада (за бажанням)
 
@@ -90,7 +132,7 @@ chmod 600 ~/.config/darkmount-nowplaying/config.toml
 Коли служба зупиняється або відкрито IO Center Web, підсвітка повертається клавіатурі.
 Вимкнути все це — `--no-lighting`.
 
-## Ігровий профіль (за бажанням, X11)
+## Ігровий профіль (за бажанням; на Linux — X11)
 
 З `[game] enabled = true`, поки активне вікно гри, яскраво світяться лише потрібні їй клавіші (кольором
 вашого профілю, решта приглушена) і вмикається ігровий режим клавіатури; після перемикання на інше вікно чи
@@ -119,6 +161,7 @@ darkmount-nowplaying keys                 # лише дисплейні клав
 darkmount-nowplaying probe                # лише читання: що повідомляє Dock
 darkmount-nowplaying show "Назва" "Виконавець" --position 30 --duration 60 --image cover.jpg
 darkmount-nowplaying clear                # порожній трек, стан «зупинено»
+darkmount-nowplaying autostart on|off|status   # Windows: запуск під час входу (py -m darkmount_nowplaying ...)
 ```
 
 ## Ліцензія

@@ -9,18 +9,13 @@ So during an alert the keys are filled with the profile's colour (read from the 
 only the frame shows the alert. With no alert the lamps are handed back, and animated profile effects run
 as usual.
 """
-import fcntl
-import glob
 import logging
 import math
-import os
-import re
 import struct
-import subprocess
 import threading
 import time
 
-from . import protocol
+from . import audio, hid
 
 log = logging.getLogger(__name__)
 
@@ -48,40 +43,19 @@ RED = (255, 0, 0)
 ORANGE = (255, 110, 0)
 
 
-def _ioc(nr, size):
-    return (3 << 30) | (size << 16) | (ord("H") << 8) | nr  # _IOWR('H', nr, size)
-
-
-def find_lamparray():
-    want = f"{protocol.VENDOR_ID:08X}:{protocol.PRODUCT_ID:08X}"
-    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        try:
-            with open(f"{d}/device/uevent") as f:
-                uevent = f.read().upper()
-            with open(f"{d}/device/report_descriptor", "rb") as f:
-                descriptor = f.read()
-        except OSError:
-            continue
-        if want in uevent and descriptor[:2] == b"\x05\x59":
-            return "/dev/" + os.path.basename(d)
-    return None
-
-
 _LAMP_TABLES = {}  # device node -> (lamp count, min update interval, input binding per lamp)
 
 
 class LampArray:
     def __init__(self, path=None):
-        path = path or find_lamparray()
-        if not path:
-            raise protocol.QLinkError("LampArray interface not found (is the udev rule installed?)")
-        self.fd = os.open(path, os.O_RDWR)
+        self.dev = hid.open_device(hid.LAMPARRAY, path)
+        path = self.dev.path
         try:
             if path not in _LAMP_TABLES:  # reading 201 lamps takes ~1.7 s: do it once per device node
                 _LAMP_TABLES[path] = self._read_table()
             self.count, self.min_interval, self.bindings = _LAMP_TABLES[path]
         except OSError:
-            os.close(self.fd)
+            self.close()
             raise
         self.frame = [i for i, b in enumerate(self.bindings) if b >= FRAME_FIRST_BINDING]
         self.by_binding = {b: i for i, b in enumerate(self.bindings)}
@@ -98,13 +72,10 @@ class LampArray:
         return count, min_interval, bindings
 
     def _get(self, report, size):
-        buf = bytearray([report]) + bytearray(size)
-        fcntl.ioctl(self.fd, _ioc(7, len(buf)), buf)  # HIDIOCGFEATURE
-        return bytes(buf)
+        return self.dev.get_feature(report, size)
 
     def _set(self, data):
-        buf = bytearray(data)
-        fcntl.ioctl(self.fd, _ioc(6, len(buf)), buf)  # HIDIOCSFEATURE
+        self.dev.set_feature(data)
 
     def autonomous(self, on):
         self._set(bytes([REPORT_CONTROL, 1 if on else 0]))
@@ -121,9 +92,9 @@ class LampArray:
                       + struct.pack(f"<{MULTI_MAX}H", *ids) + bytes(rgb) * MULTI_MAX)
 
     def close(self):
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        if self.dev is not None:
+            self.dev.close()
+            self.dev = None
 
 
 def profile_colour(kb):
@@ -153,34 +124,24 @@ class VolumeWatcher:
     def __init__(self, on_change):
         self.on_change = on_change
         self.last = None
-        threading.Thread(target=self._watch, daemon=True, name="volume").start()
+        threading.Thread(target=self._baseline, daemon=True, name="volume").start()
 
-    @staticmethod
-    def read():
-        vol = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True,
-                             text=True, timeout=5).stdout
-        mute = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], capture_output=True,
-                              text=True, timeout=5).stdout
-        pcts = [int(m) for m in re.findall(r"(\d+)%", vol)]
-        if not pcts:
-            return None
-        return round(sum(pcts) / len(pcts)), "yes" in mute
+    def _baseline(self):
+        try:
+            self.last = audio.output_volume()  # do not show anything at start-up
+        except Exception as e:
+            log.debug("volume watcher: %s", e)
+        audio.watch(self._changed, "sink")
 
-    def _watch(self):
-        while True:
-            try:
-                self.last = self.read()  # baseline: do not show anything at start-up
-                proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
-                for line in proc.stdout:
-                    if "sink" not in line or "change" not in line or "sink-input" in line:
-                        continue
-                    now = self.read()
-                    if now and now != self.last:
-                        self.last = now
-                        self.on_change(*now)
-            except Exception as e:
-                log.debug("volume watcher: %s", e)
-            time.sleep(5)
+    def _changed(self):
+        try:
+            now = audio.output_volume()
+        except Exception as e:
+            log.debug("volume watcher: %s", e)
+            return
+        if now and now != self.last:
+            self.last = now
+            self.on_change(*now)
 
 
 class Lights:

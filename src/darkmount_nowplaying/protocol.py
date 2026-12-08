@@ -1,15 +1,14 @@
-"""QLink protocol used by the be quiet! Dark Mount keyboard, over Linux hidraw.
+"""QLink protocol used by the be quiet! Dark Mount keyboard, over raw HID (Linux hidraw or Windows HID).
 
 See PROTOCOL.md in the repository for the full description.
 """
-import glob
 import logging
-import os
 import random
-import select
 import struct
 import threading
 import time
+
+from . import hid, presence
 
 log = logging.getLogger(__name__)
 
@@ -75,20 +74,9 @@ def crc16_modbus(data):
     return crc
 
 
-def find_hidraw():
-    """Return the /dev/hidrawN node of the keyboard's vendor (usage page 0xFF00) interface."""
-    want = f"{VENDOR_ID:08X}:{PRODUCT_ID:08X}"
-    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        try:
-            with open(f"{d}/device/uevent") as f:
-                uevent = f.read().upper()
-            with open(f"{d}/device/report_descriptor", "rb") as f:
-                descriptor = f.read()
-        except OSError:
-            continue
-        if want in uevent and descriptor[:3] == b"\x06\x00\xff":
-            return "/dev/" + os.path.basename(d)
-    return None
+def find_vendor():
+    """Path of the keyboard's vendor (usage page 0xFF00) interface: /dev/hidrawN or a Windows device path."""
+    return hid.find(hid.VENDOR)
 
 
 def build_frames(session, request_id, feature, command, data=b""):
@@ -116,61 +104,48 @@ def build_frames(session, request_id, feature, command, data=b""):
     return frames
 
 
-def _is_ours(pid):
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            cmdline = f.read()
-    except OSError:
-        return False
-    return b"darkmount-nowplaying" in cmdline or b"darkmount_nowplaying" in cmdline
-
-
 class Keyboard:
     """Minimal QLink client. Every operation runs in its own short session."""
 
     def __init__(self, path=None):
         self.path = path
-        self.fd = None
+        self.dev = None
         self.request_id = 0
         self.lock = threading.RLock()
 
     # -- transport -------------------------------------------------------
 
     def _open(self):
-        path = self.path or find_hidraw()
-        if not path:
-            raise QLinkError("be quiet! Dark Mount not found (is the udev rule installed?)")
-        self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            self.dev = hid.open_device(hid.VENDOR, self.path)
+        except hid.DeviceNotFound as e:
+            raise QLinkError(str(e)) from None
 
     def close(self):
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        if self.dev is not None:
+            self.dev.close()
+            self.dev = None
+
+    def _read(self, deadline, what):
+        buf = self.dev.read(deadline - time.monotonic())
+        if buf is None:
+            raise TimeoutError(what)
+        return buf
 
     def _request(self, session, feature, command, data=b"", timeout=1.0):
         """Send a request and return (status, response data of the first frame)."""
         self.request_id = self.request_id % 255 + 1
         rid = self.request_id
         for frame in build_frames(session, rid, feature, command, data):
-            os.write(self.fd, b"\x00" + frame)  # report ID 0: the interface has no report IDs
+            self.dev.write(frame)
         deadline = time.monotonic() + timeout
         while True:
-            left = deadline - time.monotonic()
-            if left <= 0 or not select.select([self.fd], [], [], left)[0]:
-                raise TimeoutError(f"no response to feature {feature} command {command}")
-            buf = os.read(self.fd, 128)
-            if len(buf) == PACKET_SIZE + 1 and buf[0] == 0:
-                buf = buf[1:]
+            buf = self._read(deadline, f"no response to feature {feature} command {command}")
             # Notifications and replies to other clients are skipped.
             if len(buf) >= 7 and buf[4] == rid and buf[5] == feature and buf[6] == command:
                 status, out = buf[3], bytearray(buf[7:buf[0] + 1])
                 while buf[1] & 0x80:  # continuation frames follow
-                    left = deadline - time.monotonic()
-                    if left <= 0 or not select.select([self.fd], [], [], left)[0]:
-                        raise TimeoutError("incomplete multi-frame response")
-                    buf = os.read(self.fd, 128)
-                    if len(buf) == PACKET_SIZE + 1 and buf[0] == 0:
-                        buf = buf[1:]
+                    buf = self._read(deadline, "incomplete multi-frame response")
                     out += buf[3:buf[0] + 1]
                 return status, bytes(out)
 
@@ -179,7 +154,7 @@ class Keyboard:
 
         Works without opening a session, so other clients are not notified."""
         with self.lock:
-            if self.fd is None:
+            if self.dev is None:
                 self._open()
             try:
                 status, data = self._request(0, ROOT, GET_ACTIVE_SESSION_INFO)
@@ -192,26 +167,8 @@ class Keyboard:
             return data[0], data[1], data[2]
 
     def other_users(self):
-        """PIDs of other processes that have the keyboard's hidraw node open (e.g. Chrome while
-        IO Center Web is connected). GetActiveSessionInfo is no use here: the keyboard keeps
-        reporting the last web session as active long after the tab is closed."""
-        path = self.path or find_hidraw()
-        if not path:
-            raise QLinkError("be quiet! Dark Mount not found (is the udev rule installed?)")
-        path = os.path.realpath(path)
-        me, pids = os.getpid(), []
-        for fd_dir in glob.glob("/proc/[0-9]*/fd"):
-            pid = int(fd_dir.split("/")[2])
-            if pid == me or _is_ours(pid):  # the daemon itself keeps the node open to hear key actions
-                continue
-            try:
-                for fd in os.listdir(fd_dir):
-                    if os.readlink(f"{fd_dir}/{fd}") == path:
-                        pids.append(pid)
-                        break
-            except OSError:  # process gone, or not ours to inspect
-                continue
-        return pids
+        """Descriptions of other programs that have the keyboard open (e.g. IO Center Web in a browser)."""
+        return presence.other_users(self.path or find_vendor())
 
     def other_client_active(self):
         """True while another program (IO Center Web in a browser) has the keyboard open."""
@@ -225,10 +182,10 @@ class Keyboard:
             if yield_to_others:
                 others = self.other_users()
                 if others:
-                    raise OtherClientActive(f"keyboard is in use by PID {', '.join(map(str, others))}")
+                    raise OtherClientActive(f"keyboard is in use by {', '.join(others)}")
             for attempt in range(2):
                 try:
-                    if self.fd is None:
+                    if self.dev is None:
                         self._open()
                     nonce = random.randint(10000, 99999).to_bytes(4, "little")
                     status, resp = self._request(0, ROOT, OPEN_SESSION, nonce + bytes([CLIENT_TYPE_WEB]))

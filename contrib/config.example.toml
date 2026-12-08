@@ -1,4 +1,5 @@
-# ~/.config/darkmount-nowplaying/config.toml
+# Linux: ~/.config/darkmount-nowplaying/config.toml
+# Windows: %APPDATA%\darkmount-nowplaying\config.toml
 # Numpad display keys: slot 1-4 = top row left to right, 5-8 = bottom row.
 # Sources: power, server (need [smart]), weather, mic.
 # Keys are redrawn only when their state changes: the images live in the keyboard's flash.
@@ -22,7 +23,7 @@ lon = 25.594
 # (Do not use Open Browser: the keyboard carries that out itself and we never hear of it.)
 [open]
 # 1 = "https://example.org"
-# 2 = "~/Documents"
+# 2 = "~/Documents"          (Windows: "~/Documents" or "C:\\Users\\me\\Documents")
 
 # Light the frame around the keyboard while something needs attention (needs [smart] url):
 # no power = solid red, server problem = red pulse, power cut within 15 min = orange pulse.
@@ -33,11 +34,12 @@ alerts = false
 [lighting]
 volume = false
 
-# While a game has the focus (X11): light only the keys it uses (the rest dimmed) and turn on the
-# keyboard's game mode. Steam games (Proton too) are detected automatically; add the WM_CLASS of
-# other games to `classes` (see `xprop WM_CLASS`).
+# While a game has the focus: light only the keys it uses (the rest dimmed) and turn on the
+# keyboard's game mode. Steam games are detected automatically (Linux: SteamAppId, Proton too;
+# Windows: anything under steamapps\common). For other games add to `classes` their WM_CLASS on Linux
+# (see `xprop WM_CLASS`, X11 only) or their exe name or window class on Windows (e.g. "game.exe").
 [game]
 enabled = false
 # keys = ["ESC", "TAB", "1", "2", "3", "4", "5", "Q", "W", "E", "R", "F", "A", "S", "D", "LSHIFT", "LCTRL", "SPACE", "M"]
 # game_mode = true
-# classes = ["minecraft-launcher"]
+# classes = ["minecraft-launcher", "javaw.exe"]

@@ -5,18 +5,28 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "darkmount-nowplaying"
 version = "0.1.0"
-description = "Show the current track (MPRIS) and album art on the be quiet! Dark Mount media dock on Linux"
+description = "Show the current track and album art on the be quiet! Dark Mount media dock, on Linux and Windows"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
-dependencies = ["Pillow"]
-# PyGObject (gi) is also required; install it from your distribution (python3-gi),
+dependencies = [
+    "Pillow",
+    # Windows: media sessions (WinRT) and Core Audio (COM)
+    "winrt-runtime; sys_platform == 'win32'",
+    "winrt-Windows.Foundation; sys_platform == 'win32'",
+    "winrt-Windows.Media.Control; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "comtypes; sys_platform == 'win32'",
+]
+# Linux: PyGObject (gi) is also required; install it from your distribution (python3-gi),
 # see README.md.
-keywords = ["be quiet", "dark mount", "keyboard", "mpris", "now playing", "linux", "hidraw"]
+keywords = ["be quiet", "dark mount", "keyboard", "mpris", "now playing", "linux", "windows", "hidraw"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
     "Topic :: System :: Hardware",
     "Topic :: Multimedia :: Sound/Audio",
 ]

@@ -5,7 +5,7 @@ The keys store their images in flash, so a key is only redrawn when its *state* 
 last written state is remembered on disk so a restart does not rewrite unchanged keys.
 
 Sources: power (smart server), weather (Open-Meteo), server status (smart server),
-microphone mute (PipeWire/PulseAudio via pactl).
+microphone mute (PipeWire/PulseAudio, or Windows' default recording device).
 """
 import hashlib
 import io
@@ -13,12 +13,11 @@ import json
 import logging
 import os
 import struct
-import subprocess
 import threading
 import time
 import urllib.request
 
-from . import protocol
+from . import audio, paths, protocol
 
 log = logging.getLogger(__name__)
 
@@ -27,11 +26,15 @@ KEY_IDS = list(range(109, 117))  # top row left→right, then bottom row
 NUMPAD = 32
 NUMPAD_SET_IMAGE = 2
 IMAGE_JPEG = 3
-STATE_FILE = os.path.expanduser("~/.cache/darkmount-nowplaying/keys.json")
+STATE_FILE = paths.KEYS_STATE_FILE
 RENDER_VERSION = 5  # bump when icons change, so keys are redrawn once
 
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_SYMBOLS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+# The icons were laid out with DejaVu Sans; on Windows, Segoe UI (Symbol) stands in unless DejaVu is installed.
+_WINFONTS = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts")
+FONT_BOLD = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+             os.path.join(_WINFONTS, "DejaVuSans-Bold.ttf"), os.path.join(_WINFONTS, "segoeuib.ttf")]
+FONT_SYMBOLS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                os.path.join(_WINFONTS, "DejaVuSans.ttf"), os.path.join(_WINFONTS, "seguisym.ttf")]
 
 BG = (0, 0, 0)
 WHITE = (240, 240, 240)
@@ -48,12 +51,14 @@ ALERT_BG = (235, 20, 20)  # bright red: something needs attention
 
 # ------------------------------------------------------------- rendering ----
 
-def _font(size, path=FONT_BOLD):
+def _font(size, candidates=FONT_BOLD):
     from PIL import ImageFont
-    try:
-        return ImageFont.truetype(path, size)
-    except OSError:
-        return ImageFont.load_default(size=size)
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
 
 
 def _canvas(bg=BG):
@@ -276,28 +281,14 @@ class ServerSource(Source):
 
 
 class MicSource(Source):
-    """Default source mute state; changes are pushed by `pactl subscribe`."""
+    """Default microphone mute state; changes are pushed by the audio watcher."""
     name, poll, min_write = "mic", 30, 0
 
     def __init__(self, on_change):
-        self.on_change = on_change
-        threading.Thread(target=self._watch, daemon=True).start()
-
-    def _watch(self):
-        while True:
-            try:
-                with subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True) as p:
-                    for line in p.stdout:
-                        if "source" in line or "server" in line:
-                            self.on_change()
-            except Exception as e:
-                log.warning("pactl subscribe failed: %s", e)
-            time.sleep(5)
+        audio.watch(on_change, "source")
 
     def read(self):
-        out = subprocess.run(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"], capture_output=True,
-                             text=True, timeout=5).stdout
-        return {"muted": "yes" in out.lower()}
+        return {"muted": audio.mic_muted()}
 
     render = staticmethod(render_mic)
 
@@ -382,7 +373,7 @@ class KeysController:
                     self._update(key, src, now)
             self.wake.wait(max(0.5, min(self.next_poll.values()) - time.time()))
             self.wake.clear()
-            time.sleep(0.3)  # debounce bursts of pactl events
+            time.sleep(0.3)  # debounce bursts of audio events
 
     def _update(self, key, src, now):
         try:
@@ -417,7 +408,7 @@ class KeysController:
         log.info("key %d (%s) <- %s", key, src.name, value)
 
 
-def load_config(path=os.path.expanduser("~/.config/darkmount-nowplaying/config.toml")):
+def load_config(path=paths.CONFIG_FILE):
     try:
         import tomllib
     except ModuleNotFoundError:  # Python < 3.11

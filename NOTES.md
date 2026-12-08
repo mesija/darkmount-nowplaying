@@ -94,6 +94,33 @@ numpad module on the right and the media dock attached, on Linux (KDE Plasma 5.2
 - Volume and microphone come from `pactl` (`subscribe` for change events), which works with PipeWire.
 - The active window is read with `xprop -spy` (X11 only). On Wayland a KWin script would be needed.
 
+## Windows specifics
+
+Written without the keyboard on a Windows machine: what follows is the design, not yet confirmed.
+
+- Same code as on Linux; only the platform layer differs (`hid.py`, `media.py`, `audio.py`, `presence.py`,
+  `games.py`, `winsession.py`). HID goes through `SetupDi*`/`HidD_*` with `ctypes`: the vendor collection
+  is found by VID/PID and usage page `0xFF00`, LampArray by usage page `0x59`. Reads are overlapped so that
+  they can time out. Windows wants feature report buffers as long as the collection's longest feature report.
+- Every open handle of a HID collection gets its own copy of each input report, as with hidraw, so the
+  action listener and the request/response code can keep separate handles.
+- Track info comes from `GlobalSystemMediaTransportControlsSessionManager` (pywinrt). Spotify reports the
+  timeline position only on seeks and state changes, so while playing the position is extrapolated from
+  `LastUpdatedTime`. `Changing` (between tracks) counts as playing, so a track change is one dock write and
+  not two. The thumbnail has no URL: the artwork key is the app id + title + artist + album.
+- Volume and microphone use Core Audio (`IAudioEndpointVolume`, through comtypes), polled every 100 ms;
+  a callback object would need a COM server for little gain. comtypes is told to use the multithreaded
+  apartment, the one pywinrt uses.
+- It cannot be a Windows service: services run in session 0 and see neither the user's media sessions nor
+  their audio devices. It is a windowless `pythonw.exe` started from `HKCU\…\Run`. A hidden top-level
+  window receives `WM_ENDSESSION`, so the dock is cleared at logoff and shutdown. (A message-only window
+  would not get that broadcast.) A named mutex keeps it to one copy.
+- Seeing who else has the device open would need handle enumeration (`NtQuerySystemInformation` and a
+  name query on every file handle in other processes), which is slow and can hang on pipes. A visible
+  window titled "IO Center" stands in for it. A browser window shows only its active tab's title, so IO
+  Center Web in a background tab is missed.
+- LampArray is also driven by Windows Dynamic Lighting, which can fight over AutonomousMode.
+
 ## Media dock menu: CUSTOM
 
 The dock's own menu has CLOCK, ILLUMINATION, BRIGHTNESS, PROFILE, MEDIA and CUSTOM; CUSTOM is an ON/OFF

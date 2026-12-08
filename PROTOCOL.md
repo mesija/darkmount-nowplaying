@@ -19,6 +19,7 @@ Practical findings (what works, what does not, Linux specifics, flash wear) are 
 | USB ID | `373f:0001` (be quiet! Dark Mount) |
 | Interface | #2, HID usage page `0xFF00`, 64-byte input/output reports, no report IDs |
 | Linux node | `/dev/hidrawN` (write `0x00` + 64 bytes; reads return 64 bytes) |
+| Windows | the HID collection with usage page `0xFF00` (`WriteFile`/`ReadFile` of `0x00` + 64 bytes) |
 
 ## Frames
 

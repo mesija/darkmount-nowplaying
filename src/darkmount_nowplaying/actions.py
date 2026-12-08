@@ -1,23 +1,23 @@
 """Carry out key actions that IO Center performs in software on Windows.
 
-- Media -> MicMute: toggle the default PipeWire/PulseAudio source.
+- Media -> MicMute: toggle the default microphone (PipeWire/PulseAudio, or Windows' default recording device).
 - Any other software-only action (e.g. Media -> Volume Mixer) on a key listed in the [open] table of
   config.toml: open the URL/path given there. (Open Browser itself is carried out by the keyboard and
   sends no notification.)
 
 A key bound to Media -> MicMute does not send a key code to the computer: the keyboard only broadcasts a
 BINDINGS / ActionFired notification on its vendor interface, and IO Center for Windows mutes the
-microphone itself. These notifications arrive without opening a session, so listening on our own file
-descriptor never disturbs IO Center Web.
+microphone itself. These notifications arrive without opening a session, so listening on our own handle
+never disturbs IO Center Web.
 """
 import logging
 import os
-import select
 import subprocess
+import sys
 import threading
 import time
 
-from . import protocol
+from . import audio, hid, protocol
 
 log = logging.getLogger(__name__)
 
@@ -38,11 +38,17 @@ def parse_action(frame):
 
 
 def toggle_mic():
-    subprocess.run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"], check=False, timeout=5)
+    try:
+        audio.toggle_mic()
+    except Exception as e:
+        log.warning("MicMute: %s", e)
 
 
 def open_target(target):
     """Open a URL, file or folder with the desktop's default application, detached from us."""
+    if sys.platform == "win32":
+        os.startfile(target)
+        return
     subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -73,21 +79,19 @@ class ActionListener:
 
     def _loop(self):
         while True:
-            fd = None
+            dev = None
             try:
-                path = self.path or protocol.find_hidraw()
-                if not path:
-                    raise protocol.QLinkError("keyboard not found")
-                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-                log.debug("listening for key actions on %s", path)
+                dev = hid.open_device(hid.VENDOR, self.path, read_only=True)
+                log.debug("listening for key actions on %s", dev.path)
                 while True:
-                    if select.select([fd], [], [], 60)[0]:
-                        self._handle(os.read(fd, 128))
+                    frame = dev.read(60)
+                    if frame:
+                        self._handle(frame)
             except OSError as e:  # unplugged: try again later
                 log.debug("action listener: %s", e)
             finally:
-                if fd is not None:
-                    os.close(fd)
+                if dev is not None:
+                    dev.close()
             time.sleep(5)
 
     def _handle(self, frame):
@@ -98,7 +102,10 @@ class ActionListener:
         log.debug("key %d: action type %d/%d", key, kind, act)
         if key in self.open_targets:  # any software-only action (e.g. Media -> Volume Mixer)
             log.info("key %d: open", key)  # the target may hold secrets: not logged
-            open_target(self.open_targets[key])
+            try:
+                open_target(self.open_targets[key])
+            except OSError as e:
+                log.warning("key %d: cannot open: %s", key, e)
         elif kind == TYPE_MEDIA and act == MEDIA_MIC_MUTE:
             log.info("key %d: MicMute", key)
             toggle_mic()
