@@ -106,6 +106,8 @@ def setup_logging(verbose, log_file):
     for h in handlers:
         h.setFormatter(fmt)
     logging.basicConfig(level=level, handlers=handlers)
+    # comtypes logs every COM call (CoInitializeEx, Release ...) at DEBUG: keep -v to our own messages
+    logging.getLogger("comtypes").setLevel(logging.INFO)
 
 
 def main(argv=None):
