@@ -98,7 +98,8 @@ def _bulb_outline(d, color, cx=60, cy=44, width=4):
 
 
 def render_power(state):
-    """Power on: white bulb on black. Power off: struck-out black bulb and caption on a bright red key."""
+    """Power on: white bulb on black. Power off: struck-out black bulb and caption on a bright red key.
+    Server unreachable or state unknown: grey bulb with a question mark."""
     nxt = state.get("next")
     if state["state"] == "off":
         img, d = _canvas(ALERT_BG)
@@ -120,7 +121,8 @@ def render_power(state):
         soon = nxt.get("soon") and state["state"] != "off"
         _label(d, f"{'≈' if nxt['maybe'] else ''}{word} {nxt['hhmm']}", color=ORANGE if soon else caption_color)
     else:
-        _label(d, {"on": "є світло", "off": "нема світла"}.get(state["state"], "невідомо"), color=caption_color)
+        _label(d, {"on": "є світло", "off": "нема світла", "unreachable": "нема зв'язку"}.get(state["state"], "невідомо"),
+               color=caption_color)
     return img
 
 
@@ -204,9 +206,17 @@ class PowerSource(Source):
 
     def __init__(self, base_url):
         self.base_url = base_url.rstrip("/")
+        self.failures = 0
 
     def read(self):
-        p = _get_json(f"{self.base_url}/api/power")
+        try:
+            p = _get_json(f"{self.base_url}/api/power")
+            self.failures = 0
+        except Exception:
+            self.failures += 1
+            if self.failures < 3:  # ride out short network hiccups
+                raise
+            return {"state": "unreachable", "next": None}  # don't keep showing a stale state
         nxt = p.get("next")
         out = {"state": p.get("state") or "unknown", "next": None}
         if nxt and nxt.get("at"):

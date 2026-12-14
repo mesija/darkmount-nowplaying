@@ -113,7 +113,7 @@ chmod 600 ~/.config/darkmount-nowplaying/config.toml
 
 | Source | Shows | Redrawn |
 |---|---|---|
-| `power` | white bulb when there is power; struck-out black bulb on a bright red key when there is none; the time of the next scheduled change below | on change |
+| `power` | white bulb when there is power; struck-out black bulb on a bright red key when there is none; a grey bulb with a “?” when the server has not answered for over a minute; the time of the next scheduled change below | on change |
 | `weather` | weather symbol and temperature ([Open-Meteo](https://open-meteo.com/), `[weather] lat/lon`) | at most every 30 min |
 | `server` | white server icon when fine; bright red key on a problem (service down, disk ≥ 90 %, CPU ≥ 85 °C) or no connection | at most every 5 min |
 | `mic` | white microphone when live; bright red key when the default PipeWire/PulseAudio source is muted | on change |
