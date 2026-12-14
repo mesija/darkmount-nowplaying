@@ -183,7 +183,8 @@ def run(show_artwork=True, position_interval=DEFAULT_POSITION_INTERVAL, with_key
     kb = protocol.Keyboard()  # shared, so dock and key updates never overlap
     cfg = keys.load_config()
     if with_actions:  # keys bound to Media -> MicMute or Volume Mixer in IO Center
-        actions.ActionListener(open_targets=actions.open_targets_from_config(cfg))
+        actions.ActionListener(open_targets=actions.open_targets_from_config(cfg),
+                               mic_hotkey=actions.mic_hotkey_from_config(cfg))
     now_playing = NowPlaying(kb, show_artwork=show_artwork, position_interval=position_interval)
     if with_keys:
         keys.start(kb, cfg)

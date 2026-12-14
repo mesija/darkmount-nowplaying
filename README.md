@@ -162,15 +162,25 @@ bar still show on top. The active window is followed with `xprop`, so this needs
 A key bound to **Media → MicMute** in IO Center sends no key code to the computer: the keyboard only
 broadcasts a notification on its vendor interface, and IO Center for Windows mutes the microphone itself.
 The daemon listens for these notifications (without opening a session, so IO Center Web is not disturbed)
-and toggles the default source with `pactl set-source-mute @DEFAULT_SOURCE@ toggle`. It works with or
-without the numpad display keys; run with `--no-actions` to turn it off.
+and toggles the default source with `pactl set-source-mute @DEFAULT_SOURCE@ toggle` (Windows: mutes the
+default recording device). It works with or without the numpad display keys; run with `--no-actions` to
+turn it off.
 
-To open a URL with a key, bind it to **Media → Volume Mixer** in IO Center — an action the keyboard
-leaves to the software, so it only sends the notification — and put the URL in the `[open]` table of
-`config.toml` (slots 1–8 as in `[keys]`; a file or folder path works too). The daemon opens it with
-`xdg-open`. Do not use *Open Browser* for this: the keyboard carries that out by itself and the daemon never
-hears of it.
+That mute is system-wide but invisible to apps with their own mute button: Discord, for one, keeps showing
+an open microphone. To make the key toggle the app's mute too, give the daemon a shortcut in `[mic]` and set
+the same shortcut in the app (Discord: *Settings → Keybinds → Toggle Mute*). The daemon presses it on every
+MicMute key press (Windows: `SendInput`; Linux: `xdotool`, X11 only).
 
+```toml
+[mic]
+hotkey = "ctrl+shift+alt+m"
+```
+
+To open a URL with a key, bind it to **Media → MicMute** as well and put the URL in the `[open]` table of
+`config.toml` (slots 1–8 as in `[keys]`; a file or folder path works too). A key listed in `[open]` opens its
+URL instead of toggling the microphone. The daemon opens it with `xdg-open` (Windows: the default app).
+**Media → Volume Mixer** works on Linux too, but on Windows it also opens the Windows volume mixer. Do not use
+*Open Browser* for this: the keyboard carries that out by itself and the daemon never hears of it.
 
 ```toml
 [open]

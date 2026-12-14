@@ -54,7 +54,15 @@ numpad module on the right and the media dock attached, on Linux (KDE Plasma 5.2
 - **Media → MicMute** and **Media → Volume Mixer** send no HID code: the keyboard only broadcasts
   `BINDINGS / ActionFired` (`key u16, ?, type, action`). On Windows IO Center acts on it; on Linux nothing
   happens unless a program listens. This makes such a binding a free "software key": the daemon toggles
-  the microphone for MicMute and opens configured URLs for keys bound to Volume Mixer.
+  the microphone for MicMute and opens configured URLs for keys listed in `[open]`.
+- On Windows **Volume Mixer** keys open the Windows volume mixer even with no IO Center installed (seen with
+  the daemon as the only client; the vendor interface shows nothing but the one ActionFired). MicMute
+  does nothing on its own, so `[open]` keys are best bound to MicMute too.
+- `SetBinding` (feature 17, command 2) for a Media action takes the same 4 bytes `GetBinding` (6) returns:
+  `key u16 LE, function type u8, action u8`, e.g. `6d 00 02 04` = key 109 → Media → MicMute. It answers
+  with no data, and `GetBinding` reads the new value back at once. Rebinding this way needs no IO Center.
+- Muting the default recording device is invisible to Discord (it shows only its own mute), hence the
+  optional `[mic] hotkey`, pressed with every MicMute.
 
 ## Lighting
 

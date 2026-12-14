@@ -1,9 +1,10 @@
 """Carry out key actions that IO Center performs in software on Windows.
 
-- Media -> MicMute: toggle the default microphone (PipeWire/PulseAudio, or Windows' default recording device).
-- Any other software-only action (e.g. Media -> Volume Mixer) on a key listed in the [open] table of
-  config.toml: open the URL/path given there. (Open Browser itself is carried out by the keyboard and
-  sends no notification.)
+- Media -> MicMute: toggle the default microphone (PipeWire/PulseAudio, or Windows' default recording device),
+  and press the [mic] hotkey from config.toml, if set, so an app such as Discord shows its own mute.
+- Any software-only action on a key listed in the [open] table of config.toml: open the URL/path given
+  there instead. Bind such keys to Media -> MicMute too: on Windows, Media -> Volume Mixer also opens the
+  Windows volume mixer. (Open Browser itself is carried out by the keyboard and sends no notification.)
 
 A key bound to Media -> MicMute does not send a key code to the computer: the keyboard only broadcasts a
 BINDINGS / ActionFired notification on its vendor interface, and IO Center for Windows mutes the
@@ -17,7 +18,7 @@ import sys
 import threading
 import time
 
-from . import audio, hid, protocol
+from . import audio, hid, hotkey, protocol
 
 log = logging.getLogger(__name__)
 
@@ -37,11 +38,28 @@ def parse_action(frame):
     return data[0] | data[1] << 8, data[3], data[4]
 
 
-def toggle_mic():
+def toggle_mic(shortcut=None):
     try:
         audio.toggle_mic()
     except Exception as e:
         log.warning("MicMute: %s", e)
+    if shortcut:
+        try:
+            hotkey.press(shortcut)
+        except Exception as e:
+            log.warning("MicMute hotkey: %s", e)
+
+
+def mic_hotkey_from_config(cfg):
+    """The [mic] hotkey as parsed key names, or None (also on an invalid value, with a warning)."""
+    spec = (cfg.get("mic") or {}).get("hotkey")
+    if not spec:
+        return None
+    try:
+        return hotkey.parse(spec)
+    except ValueError as e:
+        log.warning("[mic] hotkey %s", e)
+        return None
 
 
 def open_target(target):
@@ -70,11 +88,14 @@ def open_targets_from_config(cfg):
 
 
 class ActionListener:
-    def __init__(self, path=None, open_targets=None):
+    def __init__(self, path=None, open_targets=None, mic_hotkey=None):
         self.path = path
         self.open_targets = open_targets or {}
+        self.mic_hotkey = mic_hotkey
         if self.open_targets:
             log.info("open on key press: %s", ", ".join(str(k) for k in sorted(self.open_targets)))
+        if self.mic_hotkey:
+            log.info("MicMute also presses %s", "+".join(self.mic_hotkey))
         threading.Thread(target=self._loop, daemon=True, name="actions").start()
 
     def _loop(self):
@@ -100,7 +121,7 @@ class ActionListener:
             return
         key, kind, act = action
         log.debug("key %d: action type %d/%d", key, kind, act)
-        if key in self.open_targets:  # any software-only action (e.g. Media -> Volume Mixer)
+        if key in self.open_targets:  # any software-only action (MicMute, Volume Mixer)
             log.info("key %d: open", key)  # the target may hold secrets: not logged
             try:
                 open_target(self.open_targets[key])
@@ -108,4 +129,4 @@ class ActionListener:
                 log.warning("key %d: cannot open: %s", key, e)
         elif kind == TYPE_MEDIA and act == MEDIA_MIC_MUTE:
             log.info("key %d: MicMute", key)
-            toggle_mic()
+            toggle_mic(self.mic_hotkey)
